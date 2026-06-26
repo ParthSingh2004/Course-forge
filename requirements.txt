@@ -44,3 +44,9 @@ urllib3==2.6.3
 uvicorn==0.44.0
 xlsxwriter==3.2.9
 gunicorn
+SQLAlchemy[asyncio]>=2.0
+aiomysql>=0.2.0
+aiosqlite>=0.20.0
+passlib[bcrypt]>=1.7
+python-jose[cryptography]>=3.3
+alembic>=1.13

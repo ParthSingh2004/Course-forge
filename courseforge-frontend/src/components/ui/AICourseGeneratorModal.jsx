@@ -97,7 +97,7 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                     borderRadius: '24px',
                     padding: '40px',
                     textAlign: 'center',
-                    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 40px rgba(99, 102, 241, 0.25)',
+                    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5), 0 0 40px rgba(227, 110, 44, 0.25)',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
@@ -109,8 +109,8 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                             width: '80px',
                             height: '80px',
                             borderRadius: '50%',
-                            border: '4px solid rgba(99, 102, 241, 0.15)',
-                            borderTop: '4px solid #6366f1',
+                            border: '4px solid rgba(227, 110, 44, 0.15)',
+                            borderTop: '4px solid #E36E2C',
                             animation: 'spin 1.2s linear infinite'
                         }} />
                         <Sparkles style={{
@@ -120,7 +120,7 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                             transform: 'translate(-50%, -50%)',
                             width: '32px',
                             height: '32px',
-                            color: '#818cf8',
+                            color: '#FFAD80',
                             animation: 'pulse 2s ease-in-out infinite'
                         }} />
                     </div>
@@ -160,7 +160,7 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                         <div style={{
                             width: `${Math.min(95, elapsedTime * 2.5)}%`,
                             height: '100%',
-                            background: 'linear-gradient(90deg, #6366f1 0%, #a855f7 100%)',
+                            background: 'linear-gradient(90deg, #E36E2C 0%, #FF8A4C 100%)',
                             borderRadius: '10px',
                             transition: 'width 1s ease-out'
                         }} />
@@ -184,7 +184,7 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                     border: '1px solid rgba(255, 255, 255, 0.5)',
                     backdropFilter: 'blur(16px)',
                     borderRadius: '24px',
-                    boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(99, 102, 241, 0.08)',
+                    boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(227, 110, 44, 0.08)',
                     display: 'flex',
                     flexDirection: 'column',
                     overflow: 'hidden',
@@ -194,8 +194,8 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                     {/* Header */}
                     <div style={{
                         padding: '24px 32px',
-                        background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.05) 0%, rgba(168, 85, 247, 0.05) 100%)',
-                        borderBottom: '1px solid rgba(99, 102, 241, 0.08)',
+                        background: 'linear-gradient(135deg, rgba(227, 110, 44, 0.05) 0%, rgba(255, 138, 76, 0.05) 100%)',
+                        borderBottom: '1px solid rgba(227, 110, 44, 0.08)',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between'
@@ -205,11 +205,11 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                                 width: '40px',
                                 height: '40px',
                                 borderRadius: '12px',
-                                background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)',
+                                background: 'linear-gradient(135deg, #E36E2C 0%, #FF8A4C 100%)',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                boxShadow: '0 4px 12px rgba(99, 102, 241, 0.25)'
+                                boxShadow: '0 4px 12px rgba(227, 110, 44, 0.25)'
                             }}>
                                 <Sparkles style={{ width: '20px', height: '20px', color: '#ffffff' }} />
                             </div>
@@ -267,7 +267,7 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                                     resize: 'none',
                                     transition: 'border-color 0.2s, box-shadow 0.2s'
                                 }}
-                                onFocus={(e) => { e.target.style.borderColor = '#6366f1'; e.target.style.boxShadow = '0 0 0 3px rgba(99, 102, 241, 0.12)'; }}
+                                onFocus={(e) => { e.target.style.borderColor = '#E36E2C'; e.target.style.boxShadow = '0 0 0 3px rgba(227, 110, 44, 0.12)'; }}
                                 onBlur={(e) => { e.target.style.borderColor = '#cbd5e1'; e.target.style.boxShadow = 'none'; }}
                             />
                         </div>
@@ -295,7 +295,7 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                                                 fontWeight: 500,
                                                 transition: 'all 0.2s'
                                             }}
-                                            onMouseEnter={(e) => { e.currentTarget.style.borderColor = '#6366f1'; e.currentTarget.style.color = '#6366f1'; e.currentTarget.style.background = '#eef2ff'; }}
+                                            onMouseEnter={(e) => { e.currentTarget.style.borderColor = '#E36E2C'; e.currentTarget.style.color = '#E36E2C'; e.currentTarget.style.background = '#FFF0E5'; }}
                                             onMouseLeave={(e) => { e.currentTarget.style.borderColor = '#e2e8f0'; e.currentTarget.style.color = '#475569'; e.currentTarget.style.background = '#f8fafc'; }}
                                         >
                                             {topic}
@@ -310,7 +310,7 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                             {/* Slide Count */}
                             <div>
                                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#334155', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                    Slide Count: <span style={{ color: '#6366f1', fontWeight: 800 }}>{numSlides}</span>
+                                    Slide Count: <span style={{ color: '#E36E2C', fontWeight: 800 }}>{numSlides}</span>
                                 </label>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                                     <input
@@ -391,7 +391,7 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                                             transition: 'all 0.2s'
                                         }}
                                     >
-                                        <Sparkles style={{ width: '14px', height: '14px', color: imageType === 'ai' ? '#a855f7' : '#64748b' }} />
+                                        <Sparkles style={{ width: '14px', height: '14px', color: imageType === 'ai' ? '#FF8A4C' : '#64748b' }} />
                                         Imagen AI
                                     </button>
                                 </div>
@@ -410,16 +410,16 @@ export default function AICourseGeneratorModal({ isOpen, onClose, onGenerate }) 
                                 padding: '16px',
                                 borderRadius: '14px',
                                 border: 'none',
-                                background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)',
+                                background: 'linear-gradient(135deg, #E36E2C 0%, #FF8A4C 100%)',
                                 color: '#ffffff',
                                 fontSize: '1rem',
                                 fontWeight: 700,
                                 cursor: 'pointer',
                                 transition: 'transform 0.2s, box-shadow 0.2s',
-                                boxShadow: '0 4px 14px rgba(99, 102, 241, 0.35)'
+                                boxShadow: '0 4px 14px rgba(227, 110, 44, 0.35)'
                             }}
-                            onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = '0 6px 20px rgba(99, 102, 241, 0.45)'; }}
-                            onMouseLeave={(e) => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 4px 14px rgba(99, 102, 241, 0.35)'; }}
+                            onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = '0 6px 20px rgba(227, 110, 44, 0.45)'; }}
+                            onMouseLeave={(e) => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 4px 14px rgba(227, 110, 44, 0.35)'; }}
                         >
                             <Sparkles style={{ width: '18px', height: '18px' }} />
                             Generate Complete Course

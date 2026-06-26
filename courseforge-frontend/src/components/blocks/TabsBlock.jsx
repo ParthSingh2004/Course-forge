@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Layout, Trash2, Image as ImageIcon, X } from 'lucide-react';
+import { Layout, Trash2, Image as ImageIcon, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import RichTextEditor from '../ui/RichTextEditor';
 
 export default function TabsBlock({ block, onUpdate }) {
@@ -49,7 +49,7 @@ export default function TabsBlock({ block, onUpdate }) {
     };
 
     return (
-        <div className="cf-tabs-block" style={{ background: 'white', borderRadius: 12, border: '1px solid #EAD0D0', padding: '1.5rem', boxShadow: '0 4px 12px rgba(139,26,26,0.05)' }}>
+        <div className="cf-tabs-block" style={{ background: 'white', borderRadius: 12, border: '1px solid #EAD0D0', padding: '1.5rem 3.5rem', boxShadow: '0 4px 12px rgba(139,26,26,0.05)', position: 'relative' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#8B1A1A', fontWeight: 600, fontSize: '0.875rem' }}>
                     <Layout style={{ width: 16, height: 16 }} />
@@ -130,24 +130,58 @@ export default function TabsBlock({ block, onUpdate }) {
             </div>
 
             {/* Navigation Controls */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '1rem', alignItems: 'center' }}>
-                <button
-                    onClick={prevTab}
-                    disabled={currentTab === 0}
-                    style={{ padding: '0.5rem 1rem', borderRadius: 4, border: '1px solid #EAD0D0', background: currentTab === 0 ? '#F5F0EE' : 'white', color: currentTab === 0 ? '#C4A0A0' : '#8B1A1A', cursor: currentTab === 0 ? 'not-allowed' : 'pointer' }}
-                >
-                    &larr; Prev
-                </button>
-                <div style={{ fontSize: '0.875rem', color: '#666' }}>
-                    Slide {currentTab + 1} of {tabs.length}
-                </div>
-                <button
-                    onClick={nextTab}
-                    disabled={currentTab === tabs.length - 1}
-                    style={{ padding: '0.5rem 1rem', borderRadius: 4, border: '1px solid #EAD0D0', background: currentTab === tabs.length - 1 ? '#F5F0EE' : 'white', color: currentTab === tabs.length - 1 ? '#C4A0A0' : '#8B1A1A', cursor: currentTab === tabs.length - 1 ? 'not-allowed' : 'pointer' }}
-                >
-                    Next &rarr;
-                </button>
+            <button
+                onClick={prevTab}
+                disabled={currentTab === 0}
+                style={{
+                    position: 'absolute',
+                    left: '1rem',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '50%',
+                    border: 'none',
+                    background: currentTab === 0 ? '#F5F0EE' : '#8B1A1A',
+                    color: currentTab === 0 ? '#C4A0A0' : 'white',
+                    cursor: currentTab === 0 ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
+                    zIndex: 10
+                }}
+                title="Previous Tab"
+            >
+                <ChevronLeft style={{ width: 20, height: 20 }} />
+            </button>
+            <button
+                onClick={nextTab}
+                disabled={currentTab === tabs.length - 1}
+                style={{
+                    position: 'absolute',
+                    right: '1rem',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '50%',
+                    border: 'none',
+                    background: currentTab === tabs.length - 1 ? '#F5F0EE' : '#8B1A1A',
+                    color: currentTab === tabs.length - 1 ? '#C4A0A0' : 'white',
+                    cursor: currentTab === tabs.length - 1 ? 'not-allowed' : 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.1)',
+                    zIndex: 10
+                }}
+                title="Next Tab"
+            >
+                <ChevronRight style={{ width: 20, height: 20 }} />
+            </button>
+            <div style={{ textAlign: 'center', fontSize: '0.875rem', color: '#666', marginTop: '1.5rem' }}>
+                Slide {currentTab + 1} of {tabs.length}
             </div>
         </div>
     );

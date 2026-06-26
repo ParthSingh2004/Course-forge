@@ -412,6 +412,7 @@ def _block_to_component_raw(block: Dict[str, Any], idx: int) -> Dict[str, Any]:
                 "zIndex": int(_safe_float(raw_item.get("zIndex"), 0)),
                 "rotation": _safe_float(raw_item.get("rotation"), 0),
                 "color": str(raw_item.get("color") or ("#111827" if item_type == "text" else DEFAULT_FLASHCARD_COLOR)),
+                "text": str(raw_item.get("text") or ""),
                 "animation": str(raw_item.get("animation") or "none"),
                 "animationDelay": _safe_float(raw_item.get("animationDelay"), 0),
                 # Border/stroke — present on all shape types
@@ -477,7 +478,21 @@ def _block_to_component_raw(block: Dict[str, Any], idx: int) -> Dict[str, Any]:
         if block.get("mandatory"):
             comp["mandatory"] = True
         return comp
- 
+
+    if btype == "game_quiz":
+        comp = {
+            "type": "game_quiz",
+            "id": bid,
+            "questions": block.get("questions") or [],
+            "avatar": block.get("avatar") or None,
+            "gameBackground": block.get("gameBackground") or None,
+            "boxIcon": block.get("boxIcon") or None,
+            "timer": int(block.get("timer") or 0),
+        }
+        if block.get("mandatory"):
+            comp["mandatory"] = True
+        return comp
+
     if btype == "multi_select":
         comp = {
             "type": "multi_select",

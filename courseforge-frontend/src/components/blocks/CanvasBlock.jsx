@@ -30,6 +30,15 @@ const hexToRgb = (hex) => {
     return r ? `${parseInt(r[1], 16)},${parseInt(r[2], 16)},${parseInt(r[3], 16)}` : '255,255,255';
 };
 
+const readableTextColor = (hex) => {
+    const r = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex || '');
+    if (!r) return '#111827';
+    const red = parseInt(r[1], 16);
+    const green = parseInt(r[2], 16);
+    const blue = parseInt(r[3], 16);
+    return (red * 0.299 + green * 0.587 + blue * 0.114) > 150 ? '#111827' : '#ffffff';
+};
+
 // ─── Font families ────────────────────────────────────────────────────────────
 const FONT_FAMILIES = [
     { label: 'DM Sans (default)', value: 'inherit' },
@@ -108,7 +117,7 @@ const SHAPE_TYPE_LABELS = {
 };
 
 const DEFAULT_SIZES = {
-    rect: [22, 16], circle: [16, 16], triangle: [20, 18],
+    rect: [22, 16], circle: [10, 16], triangle: [20, 18],
     text: [28, 14], image: [30, 25],
     'arrow-right': [24, 16], 'arrow-up': [16, 22],
     star: [18, 18], hexagon: [18, 20], diamond: [16, 20],
@@ -207,8 +216,59 @@ function RotationHandle({ onRotateMouseDown, extraStyle = {} }) {
     );
 }
 
+function ShapeTextOverlay({ item, onTextChange, onSelect, onMoveMouseDown, area = 'default' }) {
+    const insetMap = {
+        default: { width: '78%', height: '52%', top: '50%' },
+        circle: { width: '66%', height: '52%', top: '50%' },
+        triangle: { width: '62%', height: '38%', top: '62%' },
+        narrow: { width: '58%', height: '42%', top: '52%' },
+    };
+    const areaStyle = insetMap[area] || insetMap.default;
+
+    return (
+        <textarea
+            value={item.text || ''}
+            onChange={(e) => onTextChange(e.target.value)}
+            onMouseDown={(e) => {
+                if (e.button === 2) {
+                    onMoveMouseDown(e, item);
+                    return;
+                }
+                e.stopPropagation();
+                onSelect();
+            }}
+            onFocus={onSelect}
+            placeholder="Text"
+            rows={2}
+            style={{
+                position: 'absolute',
+                left: '50%',
+                top: areaStyle.top,
+                transform: 'translate(-50%, -50%)',
+                width: areaStyle.width,
+                height: areaStyle.height,
+                border: 'none',
+                outline: 'none',
+                resize: 'none',
+                overflow: 'hidden',
+                background: 'transparent',
+                color: readableTextColor(item.color),
+                fontFamily: "'DM Sans', 'Roboto', sans-serif",
+                fontSize: 13,
+                fontWeight: 700,
+                lineHeight: 1.2,
+                textAlign: 'center',
+                pointerEvents: 'all',
+                cursor: 'text',
+                zIndex: 2,
+                padding: 0,
+            }}
+        />
+    );
+}
+
 // ─── Generic SVG shape renderer (for SHAPE_PATHS types) ──────────────────────
-function SvgShape({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onRotateMouseDown }) {
+function SvgShape({ item, isSelected, allowControls = true, onMoveMouseDown, onResizeMouseDown, onRotateMouseDown, onTextChange, onSelect, registerItemNode }) {
     const def = SHAPE_PATHS[item.type];
     const strokeProps = item.strokeWidth > 0
         ? { stroke: item.strokeColor || '#111827', strokeWidth: item.strokeWidth, vectorEffect: 'non-scaling-stroke' }
@@ -226,7 +286,7 @@ function SvgShape({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onRota
     };
 
     return (
-        <div style={baseStyle}>
+        <div ref={(node) => registerItemNode(item.id, node)} style={baseStyle}>
             <svg
                 viewBox="0 0 100 100"
                 preserveAspectRatio="none"
@@ -267,7 +327,14 @@ function SvgShape({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onRota
                     )
                 )}
             </svg>
-            {isSelected && (
+            <ShapeTextOverlay
+                item={item}
+                onTextChange={onTextChange}
+                onSelect={onSelect}
+                onMoveMouseDown={onMoveMouseDown}
+                area={item.type === 'arrow-up' ? 'narrow' : 'default'}
+            />
+            {isSelected && allowControls && (
                 <>
                     <ResizeHandles onResizeMouseDown={onResizeMouseDown} extraStyle={{ pointerEvents: 'all' }} />
                     <RotationHandle onRotateMouseDown={onRotateMouseDown} extraStyle={{ pointerEvents: 'all' }} />
@@ -278,24 +345,35 @@ function SvgShape({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onRota
 }
 
 // ─── ItemElement ──────────────────────────────────────────────────────────────
-function ItemElement({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onRotateMouseDown, onTextChange, canvasRef, onHeightChange }) {
+function ItemElement({ item, isSelected, allowControls = true, onMoveMouseDown, onResizeMouseDown, onRotateMouseDown, onTextChange, onSelect, registerItemNode, dragStateRef, canvasRef, onHeightChange }) {
     const { type, x, y, w, h, color, zIndex, text, fontSize } = item;
 
     const textareaRef = useRef(null);
     const wrapperRef = useRef(null);
+    const [isHovered, setIsHovered] = useState(false);
+    const [isEditingText, setIsEditingText] = useState(false);
+
+    // Exit editing mode when deselected
+    useEffect(() => {
+        if (!isSelected && isEditingText) {
+            setIsEditingText(false);
+        }
+    }, [isSelected, isEditingText]);
 
     // Auto-expand textarea and measure height
     useEffect(() => {
         if (type !== 'text') return;
 
-        const textarea = textareaRef.current;
         const wrapper = wrapperRef.current;
         const canvas = canvasRef?.current;
-        if (!textarea || !wrapper || !canvas) return;
+        if (!wrapper || !canvas) return;
 
         const updateHeights = () => {
-            textarea.style.height = 'auto';
-            textarea.style.height = `${textarea.scrollHeight}px`;
+            const textarea = textareaRef.current;
+            if (textarea) {
+                textarea.style.height = 'auto';
+                textarea.style.height = `${textarea.scrollHeight}px`;
+            }
 
             const canvasRect = canvas.getBoundingClientRect();
             const wrapperRect = wrapper.getBoundingClientRect();
@@ -319,7 +397,17 @@ function ItemElement({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onR
         return () => {
             resizeObserver.disconnect();
         };
-    }, [text, item.w, fontSize, item.fontFamily, item.lineHeight, canvasRef, type, onHeightChange, item.h, item.id]);
+    }, [text, item.w, fontSize, item.fontFamily, item.lineHeight, canvasRef, type, onHeightChange, item.h, item.id, isEditingText]);
+
+    // Focus textarea when entering editing mode
+    useEffect(() => {
+        if (isEditingText && textareaRef.current) {
+            textareaRef.current.focus();
+            // Place cursor at end
+            const len = textareaRef.current.value.length;
+            textareaRef.current.setSelectionRange(len, len);
+        }
+    }, [isEditingText]);
 
     const baseStyle = {
         position: 'absolute',
@@ -338,9 +426,13 @@ function ItemElement({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onR
             <SvgShape
                 item={item}
                 isSelected={isSelected}
+                allowControls={allowControls}
                 onMoveMouseDown={onMoveMouseDown}
                 onResizeMouseDown={onResizeMouseDown}
                 onRotateMouseDown={onRotateMouseDown}
+                onTextChange={onTextChange}
+                onSelect={onSelect}
+                registerItemNode={registerItemNode}
             />
         );
     }
@@ -351,7 +443,7 @@ function ItemElement({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onR
             ? { stroke: item.strokeColor || '#111827', strokeWidth: item.strokeWidth, vectorEffect: 'non-scaling-stroke' }
             : { stroke: 'none' };
         return (
-            <div style={{ ...baseStyle, pointerEvents: 'none' }}>
+            <div ref={(node) => registerItemNode(item.id, node)} style={{ ...baseStyle, pointerEvents: 'none' }}>
                 <svg
                     viewBox="0 0 100 100"
                     preserveAspectRatio="none"
@@ -371,7 +463,14 @@ function ItemElement({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onR
                         />
                     )}
                 </svg>
-                {isSelected && (
+                <ShapeTextOverlay
+                    item={item}
+                    onTextChange={onTextChange}
+                    onSelect={onSelect}
+                    onMoveMouseDown={onMoveMouseDown}
+                    area="triangle"
+                />
+                {isSelected && allowControls && (
                     <>
                         <ResizeHandles onResizeMouseDown={onResizeMouseDown} extraStyle={{ pointerEvents: 'all' }} />
                         <RotationHandle onRotateMouseDown={onRotateMouseDown} extraStyle={{ pointerEvents: 'all' }} />
@@ -388,70 +487,153 @@ function ItemElement({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onR
         const boxBackground = bgOpacity > 0
             ? `rgba(${bgRgb},${bgOpacity})`
             : 'transparent';
+        const borderStyle = isSelected
+            ? '2px solid #3b82f6'
+            : isHovered
+                ? '2px dashed #93c5fd'
+                : '2px solid transparent';
+
+        const sharedTextStyle = {
+            fontFamily: item.fontFamily === 'inherit' || !item.fontFamily ? "'DM Sans', 'Roboto', sans-serif" : item.fontFamily,
+            fontSize: `${fontSize}px`,
+            color,
+            padding: '4px 6px',
+            wordWrap: 'break-word',
+            lineHeight: item.lineHeight || 1.5,
+            fontWeight: item.fontWeight || 'normal',
+            fontStyle: item.fontStyle || 'normal',
+            textDecoration: item.textDecoration || 'none',
+            textAlign: item.textAlign || 'left',
+        };
 
         return (
             <div
-                ref={wrapperRef}
+                ref={(node) => {
+                    wrapperRef.current = node;
+                    registerItemNode(item.id, node);
+                }}
+                onMouseEnter={() => {
+                    if (!dragStateRef.current) setIsHovered(true);
+                }}
+                onMouseLeave={() => {
+                    if (!dragStateRef.current) setIsHovered(false);
+                }}
+                onMouseDownCapture={(e) => {
+                    if (e.button === 2) onMoveMouseDown(e, item);
+                }}
+                onDoubleClick={(e) => {
+                    if (!isEditingText && allowControls) {
+                        e.stopPropagation();
+                        setIsEditingText(true);
+                    }
+                }}
+                onKeyDown={(e) => {
+                    if (!isEditingText && isSelected) {
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setIsEditingText(true);
+                        }
+                    }
+                    if (isEditingText && e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsEditingText(false);
+                        // Blur the textarea so keyboard shortcuts work again
+                        textareaRef.current?.blur();
+                    }
+                }}
+                tabIndex={isSelected && !isEditingText ? 0 : undefined}
                 style={{
                     ...baseStyle,
-                    border: isSelected ? '2px solid #3b82f6' : '1.5px dashed #9ca3af',
+                    border: borderStyle,
                     borderRadius: item.boxBorderRadius ?? 4,
                     display: 'flex',
                     flexDirection: 'column',
-                    overflow: 'hidden',
+                    overflow: 'visible',
                     background: boxBackground,
                     pointerEvents: 'all',
+                    cursor: isEditingText ? 'text' : (isSelected ? 'move' : 'default'),
+                    outline: 'none',
                 }}
             >
-                {/* Drag-only grip */}
-                <div
-                    onMouseDown={(e) => onMoveMouseDown(e, item)}
-                    style={{
-                        height: 18,
-                        background: isSelected ? '#3b82f6' : '#e5e7eb',
-                        cursor: 'grab',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                        userSelect: 'none',
-                    }}
-                >
-                    <div style={{ display: 'flex', gap: 3 }}>
-                        {[0, 1, 2, 3].map(i => (
-                            <div key={i} style={{
-                                width: 3, height: 3, borderRadius: '50%',
-                                background: isSelected ? 'rgba(255,255,255,0.7)' : '#9ca3af',
-                            }} />
-                        ))}
+                {/* Connecting line from rotation handle to box */}
+                {isSelected && allowControls && !isEditingText && (
+                    <div style={{
+                        position: 'absolute',
+                        left: '50%',
+                        top: -20,
+                        width: 1,
+                        height: 20,
+                        background: '#3b82f6',
+                        transform: 'translateX(-50%)',
+                        pointerEvents: 'none',
+                        zIndex: 1,
+                    }} />
+                )}
+
+                {isEditingText ? (
+                    /* ── Editing mode: full textarea ────────────────────── */
+                    <textarea
+                        ref={textareaRef}
+                        value={text}
+                        onChange={(e) => onTextChange(e.target.value)}
+                        onMouseDown={(e) => {
+                            e.stopPropagation();
+                        }}
+                        onBlur={(e) => {
+                            // If clicking outside the wrapper, exit editing
+                            if (!wrapperRef.current?.contains(e.relatedTarget)) {
+                                setIsEditingText(false);
+                            }
+                        }}
+                        placeholder="Type here…"
+                        style={{
+                            ...sharedTextStyle,
+                            width: '100%',
+                            border: 'none',
+                            outline: 'none',
+                            resize: 'none',
+                            background: 'transparent',
+                            cursor: 'text',
+                            overflow: 'hidden',
+                            height: 'auto',
+                        }}
+                    />
+                ) : (
+                    /* ── Selected / idle mode: read-only display ────────── */
+                    <div
+                        onMouseDown={(e) => {
+                            if (!isSelected) {
+                                // First click: just select
+                                e.stopPropagation();
+                                onSelect();
+                            } else {
+                                // Already selected: allow drag
+                                onMoveMouseDown(e, item);
+                            }
+                        }}
+                        style={{
+                            ...sharedTextStyle,
+                            width: '100%',
+                            minHeight: '1.5em',
+                            whiteSpace: 'pre-wrap',
+                            wordBreak: 'break-word',
+                            cursor: isSelected ? 'move' : 'default',
+                            userSelect: 'none',
+                        }}
+                    >
+                        {text || <span style={{ opacity: 0.4 }}>Type here…</span>}
                     </div>
-                </div>
-                {/* Textarea */}
-                <textarea
-                    ref={textareaRef}
-                    value={text}
-                    onChange={(e) => onTextChange(e.target.value)}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    placeholder="Type here…"
-                    style={{
-                        width: '100%', border: 'none', outline: 'none', resize: 'none',
-                        background: 'transparent',
-                        fontFamily: item.fontFamily === 'inherit' || !item.fontFamily ? "'DM Sans', 'Roboto', sans-serif" : item.fontFamily,
-                        fontSize: `${fontSize}px`,
-                        color, padding: '4px 6px',
-                        wordWrap: 'break-word',
-                        lineHeight: item.lineHeight || 1.5,
-                        fontWeight: item.fontWeight || 'normal',
-                        fontStyle: item.fontStyle || 'normal',
-                        textDecoration: item.textDecoration || 'none',
-                        textAlign: item.textAlign || 'left',
-                        cursor: 'text',
-                        overflow: 'hidden',
-                        height: 'auto',
-                    }}
-                />
-                {isSelected && <ResizeHandles onResizeMouseDown={onResizeMouseDown} />}
-                {isSelected && <RotationHandle onRotateMouseDown={onRotateMouseDown} />}
+                )}
+
+                {isSelected && allowControls && <ResizeHandles onResizeMouseDown={onResizeMouseDown} />}
+                {isSelected && allowControls && !isEditingText && (
+                    <RotationHandle
+                        onRotateMouseDown={onRotateMouseDown}
+                        extraStyle={{ top: -32 }}
+                    />
+                )}
             </div>
         );
     }
@@ -463,6 +645,7 @@ function ItemElement({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onR
             : 'none';
         return (
             <div
+                ref={(node) => registerItemNode(item.id, node)}
                 onMouseDown={(e) => onMoveMouseDown(e, item)}
                 style={{
                     ...baseStyle,
@@ -487,8 +670,8 @@ function ItemElement({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onR
                         display: 'block',
                     }}
                 />
-                {isSelected && <ResizeHandles onResizeMouseDown={onResizeMouseDown} />}
-                {isSelected && <RotationHandle onRotateMouseDown={onRotateMouseDown} />}
+                {isSelected && allowControls && <ResizeHandles onResizeMouseDown={onResizeMouseDown} />}
+                {isSelected && allowControls && <RotationHandle onRotateMouseDown={onRotateMouseDown} />}
             </div>
         );
     }
@@ -500,6 +683,7 @@ function ItemElement({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onR
 
     return (
         <div
+            ref={(node) => registerItemNode(item.id, node)}
             onMouseDown={(e) => onMoveMouseDown(e, item)}
             style={{
                 ...baseStyle,
@@ -517,8 +701,15 @@ function ItemElement({ item, isSelected, onMoveMouseDown, onResizeMouseDown, onR
                 border: strokeBorder,
                 boxSizing: 'border-box',
             }} />
-            {isSelected && <ResizeHandles onResizeMouseDown={onResizeMouseDown} />}
-            {isSelected && <RotationHandle onRotateMouseDown={onRotateMouseDown} />}
+            <ShapeTextOverlay
+                item={item}
+                onTextChange={onTextChange}
+                onSelect={onSelect}
+                onMoveMouseDown={onMoveMouseDown}
+                area={type === 'circle' ? 'circle' : 'default'}
+            />
+            {isSelected && allowControls && <ResizeHandles onResizeMouseDown={onResizeMouseDown} />}
+            {isSelected && allowControls && <RotationHandle onRotateMouseDown={onRotateMouseDown} />}
         </div>
     );
 }
@@ -606,6 +797,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
     const [localSelectedId, setLocalSelectedId] = useState(null);
     const selectedId = externalSelectedId !== undefined ? externalSelectedId : localSelectedId;
     const setSelectedId = externalSetSelectedId !== undefined ? externalSetSelectedId : setLocalSelectedId;
+    const [isGroupSelected, setIsGroupSelected] = useState(false);
     const [canvasBg, setCanvasBg] = useState(block?.canvasBg || '#ffffff');
 
     // ── Refs ───────────────────────────────────────────────────────────────────
@@ -615,6 +807,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
     const onUpdateRef = useRef(onUpdate);
     const itemsRef = useRef(items);
     const canvasBgRef = useRef(canvasBg);
+    const itemNodeRefs = useRef(new Map());
     const imageInputRef = useRef(null);
 
     const handleImageUpload = (e) => {
@@ -626,6 +819,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
             const maxZ = items.length ? Math.max(...items.map(i => i.zIndex)) : 0;
             const item = { ...makeItem('image', maxZ + 1), src: dataUrl };
             commitItems([...items, item]);
+            setIsGroupSelected(false);
             setSelectedId(item.id);
         };
         reader.readAsDataURL(file);
@@ -635,6 +829,57 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
     useEffect(() => { onUpdateRef.current = onUpdate; });
     useEffect(() => { itemsRef.current = items; }, [items]);
     useEffect(() => { canvasBgRef.current = canvasBg; }, [canvasBg]);
+
+    const registerItemNode = (id, node) => {
+        if (node) {
+            itemNodeRefs.current.set(id, node);
+        } else {
+            itemNodeRefs.current.delete(id);
+        }
+    };
+
+    const applyLiveDragPatch = (drag, patch) => {
+        const node = itemNodeRefs.current.get(drag.itemId);
+        if (!node) return;
+
+        const next = { ...drag.startItem, ...patch };
+        node.style.left = `${next.x}%`;
+        node.style.top = `${next.y}%`;
+        node.style.width = `${next.w}%`;
+        node.style.height = next.type === 'text' ? 'auto' : `${next.h}%`;
+        node.style.transform = `rotate(${next.rotation || 0}deg)`;
+    };
+
+    const applyLiveGroupMovePatch = (drag, patch) => {
+        const startItemsById = new Map(drag.startItems.map(item => [item.id, item]));
+        patch.items.forEach(({ id, x, y }) => {
+            const node = itemNodeRefs.current.get(id);
+            const startItem = startItemsById.get(id);
+            if (!node || !startItem) return;
+            node.style.left = `${x}%`;
+            node.style.top = `${y}%`;
+            node.style.width = `${startItem.w}%`;
+            node.style.height = startItem.type === 'text' ? 'auto' : `${startItem.h}%`;
+            node.style.transform = `rotate(${startItem.rotation || 0}deg)`;
+        });
+    };
+
+    const scheduleLiveDragPatch = (drag, patch) => {
+        drag.latestPatch = patch;
+        drag.pendingPatch = patch;
+        if (rafRef.current) return;
+
+        rafRef.current = requestAnimationFrame(() => {
+            rafRef.current = null;
+            const activeDrag = draggingRef.current;
+            if (!activeDrag || !activeDrag.pendingPatch) return;
+            if (activeDrag.mode === 'group-move') {
+                applyLiveGroupMovePatch(activeDrag, activeDrag.pendingPatch);
+            } else {
+                applyLiveDragPatch(activeDrag, activeDrag.pendingPatch);
+            }
+        });
+    };
 
     // ── Ctrl+D keyboard shortcut for duplicate; Backspace/Delete to remove ──────
     useEffect(() => {
@@ -672,26 +917,34 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
             const drag = draggingRef.current;
             if (!drag || !canvasRef.current) return;
 
-            const { canvasRect, startMouseX, startMouseY, startItem, mode, handle } = drag;
+            const { canvasRect, startMouseX, startMouseY, startItem, startItems, startBounds, mode, handle } = drag;
 
             if (mode === 'rotate') {
-                // Compute center of item in screen pixels
-                const canvasEl = canvasRef.current;
-                const cRect = canvasEl.getBoundingClientRect();
-                const centerX = cRect.left + (startItem.x + startItem.w / 2) / 100 * cRect.width;
-                const centerY = cRect.top + (startItem.y + startItem.h / 2) / 100 * cRect.height;
+                const centerX = canvasRect.left + (startItem.x + startItem.w / 2) / 100 * canvasRect.width;
+                const centerY = canvasRect.top + (startItem.y + startItem.h / 2) / 100 * canvasRect.height;
                 const angle = Math.atan2(e.clientY - centerY, e.clientX - centerX) * (180 / Math.PI) + 90;
                 const patch = { rotation: ((angle % 360) + 360) % 360 };
-                drag.latestPatch = patch;
-                if (rafRef.current) cancelAnimationFrame(rafRef.current);
-                rafRef.current = requestAnimationFrame(() => {
-                    setItems(prev => prev.map(it => it.id === drag.itemId ? { ...it, ...patch } : it));
-                });
+                scheduleLiveDragPatch(drag, patch);
                 return;
             }
 
             const dx = ((e.clientX - startMouseX) / canvasRect.width) * 100;
             const dy = ((e.clientY - startMouseY) / canvasRect.height) * 100;
+
+            if (mode === 'group-move') {
+                const clampedDx = clamp(dx, -startBounds.left, 100 - startBounds.right);
+                const clampedDy = clamp(dy, -startBounds.top, 100 - startBounds.bottom);
+                const patch = {
+                    items: startItems.map(item => ({
+                        id: item.id,
+                        x: item.x + clampedDx,
+                        y: item.y + clampedDy,
+                    })),
+                };
+                scheduleLiveDragPatch(drag, patch);
+                return;
+            }
+
             const si = startItem;
 
             let patch;
@@ -716,11 +969,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
                 patch = isText ? { x, w } : { x, y, w, h };
             }
 
-            drag.latestPatch = patch;
-            if (rafRef.current) cancelAnimationFrame(rafRef.current);
-            rafRef.current = requestAnimationFrame(() => {
-                setItems(prev => prev.map(it => it.id === drag.itemId ? { ...it, ...patch } : it));
-            });
+            scheduleLiveDragPatch(drag, patch);
         };
 
         const onMouseUp = () => {
@@ -728,15 +977,28 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
             if (!drag) return;
 
             if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+            if (drag.latestPatch) {
+                if (drag.mode === 'group-move') {
+                    applyLiveGroupMovePatch(drag, drag.latestPatch);
+                } else {
+                    applyLiveDragPatch(drag, drag.latestPatch);
+                }
+            }
 
             if (drag.latestPatch) {
-                const { itemId, latestPatch } = drag;
+                const { itemId, latestPatch, mode } = drag;
                 let finalItems;
-                setItems(prev => {
-                    finalItems = prev.map(it => it.id === itemId ? { ...it, ...latestPatch } : it);
-                    itemsRef.current = finalItems;
-                    return finalItems;
-                });
+                if (mode === 'group-move') {
+                    const patchesById = new Map(latestPatch.items.map(patch => [patch.id, patch]));
+                    finalItems = itemsRef.current.map(it => {
+                        const patch = patchesById.get(it.id);
+                        return patch ? { ...it, x: patch.x, y: patch.y } : it;
+                    });
+                } else {
+                    finalItems = itemsRef.current.map(it => it.id === itemId ? { ...it, ...latestPatch } : it);
+                }
+                itemsRef.current = finalItems;
+                setItems(finalItems);
                 setTimeout(() => {
                     onUpdateRef.current?.(block?.id, {
                         items: itemsRef.current,
@@ -774,15 +1036,18 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
         const maxZ = items.length ? Math.max(...items.map(i => i.zIndex)) : 0;
         const item = makeItem(type, maxZ + 1);
         commitItems([...items, item]);
+        setIsGroupSelected(false);
         setSelectedId(item.id);
     };
 
     const patchItem = (id, patch) => {
+        setIsGroupSelected(false);
         commitItems(items.map(it => it.id === id ? { ...it, ...patch } : it));
     };
 
     const deleteItem = (id) => {
         commitItems(items.filter(it => it.id !== id));
+        setIsGroupSelected(false);
         setSelectedId(null);
     };
 
@@ -799,6 +1064,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
         };
         const updated = [...itemsRef.current, clone];
         commitItems(updated);
+        setIsGroupSelected(false);
         setSelectedId(clone.id);
     };
 
@@ -839,9 +1105,37 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
 
     // ── Canvas event handlers ──────────────────────────────────────────────────
     const handleMoveMouseDown = (e, item) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 && e.button !== 2) return;
         e.preventDefault();
         e.stopPropagation();
+
+        if (e.button === 2) {
+            const startItems = itemsRef.current.map(it => ({ ...it }));
+            if (startItems.length === 0) return;
+            const startBounds = startItems.reduce((bounds, it) => ({
+                left: Math.min(bounds.left, it.x),
+                top: Math.min(bounds.top, it.y),
+                right: Math.max(bounds.right, it.x + it.w),
+                bottom: Math.max(bounds.bottom, it.y + it.h),
+            }), { left: 100, top: 100, right: 0, bottom: 0 });
+
+            setIsGroupSelected(true);
+            setSelectedId(null);
+            draggingRef.current = {
+                itemId: item.id,
+                mode: 'group-move',
+                handle: null,
+                startMouseX: e.clientX,
+                startMouseY: e.clientY,
+                startItems,
+                startBounds,
+                canvasRect: canvasRef.current.getBoundingClientRect(),
+                latestPatch: null,
+            };
+            return;
+        }
+
+        setIsGroupSelected(false);
         setSelectedId(item.id);
         draggingRef.current = {
             itemId: item.id,
@@ -859,6 +1153,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
         if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
+        setIsGroupSelected(false);
         setSelectedId(item.id);
         draggingRef.current = {
             itemId: item.id,
@@ -876,6 +1171,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
         if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
+        setIsGroupSelected(false);
         setSelectedId(item.id);
         draggingRef.current = {
             itemId: item.id,
@@ -891,8 +1187,45 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
 
     const handleCanvasMouseDown = (e) => {
         if (e.target === canvasRef.current || e.target.dataset.grid) {
+            if (e.button === 2) {
+                e.preventDefault();
+                const startItems = itemsRef.current.map(it => ({ ...it }));
+                if (startItems.length === 0) {
+                    setIsGroupSelected(false);
+                    setSelectedId(null);
+                    return;
+                }
+
+                const startBounds = startItems.reduce((bounds, it) => ({
+                    left: Math.min(bounds.left, it.x),
+                    top: Math.min(bounds.top, it.y),
+                    right: Math.max(bounds.right, it.x + it.w),
+                    bottom: Math.max(bounds.bottom, it.y + it.h),
+                }), { left: 100, top: 100, right: 0, bottom: 0 });
+
+                setIsGroupSelected(true);
+                setSelectedId(null);
+                draggingRef.current = {
+                    itemId: null,
+                    mode: 'group-move',
+                    handle: null,
+                    startMouseX: e.clientX,
+                    startMouseY: e.clientY,
+                    startItems,
+                    startBounds,
+                    canvasRect: canvasRef.current.getBoundingClientRect(),
+                    latestPatch: null,
+                };
+                return;
+            }
+            setIsGroupSelected(false);
             setSelectedId(null);
         }
+    };
+
+    const selectSingleItem = (id) => {
+        setIsGroupSelected(false);
+        setSelectedId(id);
     };
 
     useImperativeHandle(ref, () => ({
@@ -946,6 +1279,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
                         <div
                             ref={canvasRef}
                             onMouseDown={handleCanvasMouseDown}
+                            onContextMenu={(e) => e.preventDefault()}
                             style={{
                                 position: 'absolute',
                                 inset: 0,
@@ -969,11 +1303,15 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
                                 <ItemElement
                                     key={item.id}
                                     item={item}
-                                    isSelected={item.id === selectedId}
+                                    isSelected={isGroupSelected || item.id === selectedId}
+                                    allowControls={!isGroupSelected}
                                     onMoveMouseDown={handleMoveMouseDown}
                                     onResizeMouseDown={(e, handle) => handleResizeMouseDown(e, item, handle)}
                                     onRotateMouseDown={(e) => handleRotateMouseDown(e, item)}
                                     onTextChange={(text) => patchItem(item.id, { text })}
+                                    onSelect={() => selectSingleItem(item.id)}
+                                    registerItemNode={registerItemNode}
+                                    dragStateRef={draggingRef}
                                     canvasRef={canvasRef}
                                     onHeightChange={patchItem}
                                 />

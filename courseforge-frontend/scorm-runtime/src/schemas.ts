@@ -368,6 +368,21 @@ export const ComponentSchema = z.discriminatedUnion("type", [
       y: z.number().optional(),
     })).default([]),
   }),
+  z.object({
+    ...BaseComponentProps,
+    type: z.literal("game_quiz"),
+    id: z.string(),
+    questions: z.array(z.object({
+      question: z.string(),
+      options: z.array(z.string()),
+      correctAnswer: z.number(),
+    })).default([]),
+    avatar: z.string().optional().nullable(),
+    gameBackground: z.string().optional().nullable(),
+    boxIcon: z.string().optional().nullable(),
+    timer: z.number().optional().default(0),
+    mandatory: z.boolean().optional(),
+  }),
 ]);
 
 export type Component = z.infer<typeof ComponentSchema>;

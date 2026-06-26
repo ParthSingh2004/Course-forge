@@ -1,5 +1,8 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Sparkles, Download, Type, Heading1, Image as ImageIcon, MousePointerClick, ListChecks, Trash2, GripVertical, FileUp, Globe, BookOpen, ChevronRight, CreditCard, Video, RotateCcw, Play, List, Quote, Layers, AlignLeft, AlignCenter, AlignRight, AlignJustify, ShieldCheck, ToggleLeft, PenLine, Mic, FileText, Table, Save, CheckCircle, Eye, X, ChevronDown, Copy, Plus, RefreshCw, Square, Circle, Triangle, Lock } from 'lucide-react';
+import { Routes, Route, Navigate } from 'react-router-dom';
+import { Sparkles, Download, Type, Heading1, Image as ImageIcon, MousePointerClick, ListChecks, Trash2, GripVertical, FileUp, Globe, BookOpen, ChevronRight, ChevronLeft, CreditCard, Video, RotateCcw, Play, List, Quote, Layers, AlignLeft, AlignCenter, AlignRight, AlignJustify, ShieldCheck, ToggleLeft, PenLine, Mic, FileText, Table, Save, CheckCircle, Eye, X, ChevronDown, Copy, Plus, RefreshCw, Square, Circle, Triangle, Lock, Upload, Gamepad2, Pencil } from 'lucide-react';
+import LoginPage from './components/auth/LoginPage';
+import ProtectedRoute from './components/auth/ProtectedRoute';
 
 
 // Core UI & Storage
@@ -23,6 +26,7 @@ import ProcessBlock from './components/blocks/ProcessBlock';
 import TableBlock from './components/blocks/TableBlock';
 import AudioBlock from './components/blocks/AudioBlock';
 import QuizBlock from './components/blocks/QuizBlock';
+import GameQuizBlock from './components/blocks/GameQuizBlock';
 import TrueFalseBlock from './components/blocks/TrueFalseBlock';
 import FillBlankBlock from './components/blocks/FillBlankBlock';
 import ButtonBlock from './components/blocks/ButtonBlock';
@@ -78,6 +82,15 @@ const normalizeAuthoringSlides = (slides = []) => (
 );
 
 const makeEditorId = (prefix = 'id') => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+const formatCanvasMeasure = (value) => (
+  Number.isFinite(value) ? String(Number(value.toFixed(2))) : ''
+);
+
+const clampCanvasMeasure = (value, item, axis) => {
+  const max = axis === 'w' ? 100 - item.x : 100 - item.y;
+  return Math.min(Math.max(value, 5), max);
+};
 
 const cloneSubBlockWithFreshIds = (subBlock) => ({
   ...subBlock,
@@ -215,8 +228,12 @@ function App() {
   const [slides, setSlides] = useState(initialState.slides);
   const [activeSlideId, setActiveSlideId] = useState(null);
   const [selectedCanvasItemId, setSelectedCanvasItemId] = useState(null);
+  const [canvasSizeDraft, setCanvasSizeDraft] = useState({ itemId: null, w: '', h: '' });
   const [basicShapesOpen, setBasicShapesOpen] = useState(true);
   const [extendedShapesOpen, setExtendedShapesOpen] = useState(false);
+  const [simpleBlocksOpen, setSimpleBlocksOpen] = useState(true);
+  const [interactiveBlocksOpen, setInteractiveBlocksOpen] = useState(true);
+  const [quizSectionOpen, setQuizSectionOpen] = useState(true);
   const [transformOpen, setTransformOpen] = useState(false);
   const canvasBlockRef = useRef(null);
 
@@ -290,6 +307,9 @@ function App() {
       if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
         setIsExportMenuOpen(false);
       }
+      if (aiMenuRef.current && !aiMenuRef.current.contains(e.target)) {
+        setIsAIMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
@@ -323,6 +343,8 @@ function App() {
   const [isExporting, setIsExporting] = useState(false);
   const exportAbortController = useRef(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importWarnings, setImportWarnings] = useState([]);
   const [draggedIdx, setDraggedIdx] = useState(null);
   const [dragEnabledIdx, setDragEnabledIdx] = useState(null);
   const [draggedSlideIdx, setDraggedSlideIdx] = useState(null);
@@ -336,7 +358,11 @@ function App() {
   const [exportLabel, setExportLabel] = useState('');
   const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
   const exportMenuRef = useRef(null);
+  const [isAIMenuOpen, setIsAIMenuOpen] = useState(false);
+  const aiMenuRef = useRef(null);
   const [sidebarTab, setSidebarTab] = useState('content');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isHandleHovered, setIsHandleHovered] = useState(false);
   const [formatPopoverId, setFormatPopoverId] = useState(null); // block id whose format panel is open
 
   const activeSlide = activeSlideId ? slides.find(s => s.id === activeSlideId) : null;
@@ -365,31 +391,27 @@ function App() {
   };
 
   const insertSlideNextTo = (slideId) => {
-    let insertedSlideId = null;
+    const insertedSlide = createBlankSlide(slides.length + 1);
     setSlides(prev => {
       const slideIndex = prev.findIndex(s => s.id === slideId);
       if (slideIndex < 0) return prev;
-      const insertedSlide = createBlankSlide(prev.length + 1);
-      insertedSlideId = insertedSlide.id;
       const nextSlides = [...prev];
       nextSlides.splice(slideIndex + 1, 0, insertedSlide);
       return nextSlides;
     });
-    if (insertedSlideId) setActiveSlideId(insertedSlideId);
+    setActiveSlideId(insertedSlide.id);
   };
 
   const insertCanvasSlideNextTo = (slideId) => {
-    let insertedSlideId = null;
+    const insertedSlide = createBlankCanvasSlide(slides.length + 1);
     setSlides(prev => {
       const slideIndex = prev.findIndex(s => s.id === slideId);
       if (slideIndex < 0) return prev;
-      const insertedSlide = createBlankCanvasSlide(prev.length + 1);
-      insertedSlideId = insertedSlide.id;
       const nextSlides = [...prev];
       nextSlides.splice(slideIndex + 1, 0, insertedSlide);
       return nextSlides;
     });
-    if (insertedSlideId) setActiveSlideId(insertedSlideId);
+    setActiveSlideId(insertedSlide.id);
   };
 
   const deleteSlide = (slideId) => {
@@ -407,19 +429,20 @@ function App() {
   };
 
   const duplicateSlide = (slideId) => {
-    let duplicatedSlideId = null;
+    const slideIndex = slides.findIndex(s => s.id === slideId);
+    if (slideIndex < 0) return;
+    const sourceSlide = slides[slideIndex];
+    const matchingCopies = slides.filter(s => String(s.title || '').startsWith(`${sourceSlide.title || 'Untitled Slide'} Copy`)).length;
+    const duplicatedSlide = cloneSlideWithFreshIds(sourceSlide, matchingCopies > 0 ? matchingCopies + 1 : null);
+
     setSlides(prev => {
-      const slideIndex = prev.findIndex(s => s.id === slideId);
-      if (slideIndex < 0) return prev;
-      const sourceSlide = prev[slideIndex];
-      const matchingCopies = prev.filter(s => String(s.title || '').startsWith(`${sourceSlide.title || 'Untitled Slide'} Copy`)).length;
-      const duplicatedSlide = cloneSlideWithFreshIds(sourceSlide, matchingCopies > 0 ? matchingCopies + 1 : null);
-      duplicatedSlideId = duplicatedSlide.id;
+      const idx = prev.findIndex(s => s.id === slideId);
+      if (idx < 0) return prev;
       const nextSlides = [...prev];
-      nextSlides.splice(slideIndex + 1, 0, duplicatedSlide);
+      nextSlides.splice(idx + 1, 0, duplicatedSlide);
       return nextSlides;
     });
-    if (duplicatedSlideId) setActiveSlideId(duplicatedSlideId);
+    setActiveSlideId(duplicatedSlide.id);
   };
 
   const updateSlideTitle = (slideId, title) => {
@@ -446,8 +469,31 @@ function App() {
     setActiveSlideId(slides[nextIndex].id);
   };
 
+  const handleAddGameQuiz = () => {
+    const newBlock = {
+      id: Date.now(),
+      type: 'game_quiz',
+      questions: [{ question: '', options: ['', ''], correctAnswer: 0 }],
+      mandatory: false
+    };
+    const newSlide = createBlankSlide(slides.length + 1);
+    newSlide.title = '2D Platformer Quiz';
+    newSlide.elements = [newBlock];
+
+    setSlides(prev => {
+      const currentSlideIndex = activeSlideId ? prev.findIndex(s => s.id === activeSlideId) : prev.length - 1;
+      const nextSlides = [...prev];
+      if (currentSlideIndex >= 0) {
+        nextSlides.splice(currentSlideIndex + 1, 0, newSlide);
+      } else {
+        nextSlides.push(newSlide);
+      }
+      return nextSlides;
+    });
+    setActiveSlideId(newSlide.id);
+  };
+
   const addBlock = (type) => {
-    if (!activeSlideId) return;
     const newBlock = { id: Date.now(), type };
     if (type === 'heading') { newBlock.content = ""; newBlock.headingLevel = 'h1'; }
     if (type === 'text') newBlock.content = "";
@@ -463,6 +509,12 @@ function App() {
       newBlock.correctAnswer = 0;
       newBlock.marks = 0;
       newBlock.questionImage = null;
+    }
+    if (type === 'game_quiz') {
+      newBlock.questions = [
+        { question: '', options: ['', ''], correctAnswer: 0 }
+      ];
+      newBlock.mandatory = false;
     }
     if (type === 'flashcard') {
       newBlock.front = '';
@@ -575,10 +627,17 @@ function App() {
       newBlock.items = [];
       newBlock.canvasBg = '#ffffff';
     }
-    setSlides(prev => prev.map(s => {
-      if (s.id !== activeSlideId) return s;
-      return { ...s, elements: [...s.elements, newBlock] };
-    }));
+    if (!activeSlideId) {
+      const newSlide = createBlankSlide(slides.length + 1);
+      newSlide.elements = [newBlock];
+      setSlides(prev => [...prev, newSlide]);
+      setActiveSlideId(newSlide.id);
+    } else {
+      setSlides(prev => prev.map(s => {
+        if (s.id !== activeSlideId) return s;
+        return { ...s, elements: [...s.elements, newBlock] };
+      }));
+    }
     setNewBlockIds(prev => new Set([...prev, newBlock.id]));
     setTimeout(() => setNewBlockIds(prev => { const n = new Set(prev); n.delete(newBlock.id); return n; }), 400);
   };
@@ -744,7 +803,7 @@ function App() {
             {
               id: Date.now() + i * 1000,
               type: 'text',
-              content: `<div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#8b1a1a;background:#fff5f5;padding:4px 10px;border-radius:4px;display:inline-block;">▶ TRANSITION: ${b.transition}</div>`,
+              content: `<div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#E36E2C;background:#FFFDD0;padding:4px 10px;border-radius:4px;display:inline-block;">▶ TRANSITION: ${b.transition}</div>`,
             },
             ...elements,
           ];
@@ -765,6 +824,109 @@ function App() {
       alert(`Failed to import ${type.toUpperCase()}.`);
     } finally {
       setIsUploading(false);
+      event.target.value = null;
+    }
+  };
+
+  const handleScormImport = async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    setIsImporting(true);
+    setImportWarnings([]);
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      const response = await fetch(buildApiUrl('/api/upload/scorm'), { method: 'POST', body: formData });
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.detail || 'SCORM import failed');
+      }
+      const data = await response.json();
+      if (data.warnings && data.warnings.length > 0) {
+        setImportWarnings(data.warnings);
+      }
+
+      // If the backend returned a courseTitle, update it
+      if (data.courseTitle) {
+        setCourseTitle(data.courseTitle);
+      }
+      if (data.passingScore !== undefined && data.passingScore !== null) {
+        setPassingScore(data.passingScore);
+      }
+
+      const newSlides = data.blocks.map((b, i) => {
+        let background = b.background || null;
+        if (background?.type === 'none' || !background?.value) {
+          background = null;
+        }
+        if (!background) {
+          if (b.backgroundColor) {
+            background = { type: 'color', value: b.backgroundColor };
+          } else if (b.backgroundImage) {
+            background = { type: 'image', value: b.backgroundImage };
+          }
+        }
+
+        if (b.type === 'canvas') {
+          const items = (b.items || []).map((item, j) => {
+            const updatedItem = { ...item, id: makeEditorId('canvasitem') };
+            if (updatedItem.type === 'image' && updatedItem.src && updatedItem.src.startsWith('/api/')) {
+              updatedItem.src = buildBackendAssetUrl(updatedItem.src);
+            }
+            return updatedItem;
+          });
+
+          let bgAudio = null;
+          if (b.bgAudio) {
+            bgAudio = { ...b.bgAudio };
+            if (bgAudio.url && bgAudio.url.startsWith('/api/')) {
+              bgAudio.url = buildBackendAssetUrl(bgAudio.url);
+            }
+          }
+
+          return {
+            id: makeEditorId('slide'),
+            type: 'canvas',
+            title: b.title || `Imported Slide ${i + 1}`,
+            canvasBg: b.canvasBg || '#ffffff',
+            background: background || { type: 'color', value: '#ffffff' },
+            items,
+            bgAudio,
+            elements: [],
+          };
+        }
+
+        let elements = (b.elements || []).map((el, j) => {
+          let updatedEl = { ...el, id: makeEditorId('block') };
+          if (updatedEl.type === 'audio' && updatedEl.audioUrl && updatedEl.audioUrl.startsWith('/api/')) {
+            updatedEl.audioUrl = buildBackendAssetUrl(updatedEl.audioUrl);
+          }
+          return updatedEl;
+        });
+
+        let bgAudio = null;
+        if (b.bgAudio) {
+          bgAudio = { ...b.bgAudio };
+          if (bgAudio.url && bgAudio.url.startsWith('/api/')) {
+            bgAudio.url = buildBackendAssetUrl(bgAudio.url);
+          }
+        }
+
+        return {
+          id: makeEditorId('slide'),
+          type: 'slide',
+          title: b.title || `Imported Slide ${i + 1}`,
+          background: background || undefined,
+          bgAudio,
+          locked: b.locked || false,
+          elements,
+        };
+      });
+      setSlides(prev => [...prev, ...newSlides]);
+    } catch (err) {
+      alert(`SCORM import failed: ${err.message}`);
+    } finally {
+      setIsImporting(false);
       event.target.value = null;
     }
   };
@@ -1157,7 +1319,7 @@ function App() {
         return (
           <div>
             <div style={{ display: 'flex', gap: '4px', marginBottom: '8px', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.62rem', color: '#b08080', fontFamily: 'Roboto, sans-serif', fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', marginRight: 4 }}>Heading</span>
+              <span style={{ fontSize: '0.62rem', color: '#8E8986', fontFamily: 'Roboto, sans-serif', fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', marginRight: 4 }}>Heading</span>
               {['h1', 'h2', 'h3'].map(l => (
                 <button
                   key={l}
@@ -1166,9 +1328,9 @@ function App() {
                     padding: '3px 9px',
                     borderRadius: '5px',
                     border: '1px solid',
-                    borderColor: hLevel === l ? '#8b1a1a' : '#e0c8c8',
-                    background: hLevel === l ? '#8b1a1a' : '#fff',
-                    color: hLevel === l ? '#fff' : '#8b6060',
+                    borderColor: hLevel === l ? '#E36E2C' : '#e0c8c8',
+                    background: hLevel === l ? '#E36E2C' : '#fff',
+                    color: hLevel === l ? '#fff' : '#736F6D',
                     fontFamily: 'Roboto, sans-serif',
                     fontWeight: 700,
                     fontSize: '0.65rem',
@@ -1179,7 +1341,7 @@ function App() {
                   }}
                 >{l.toUpperCase()}</button>
               ))}
-              <div style={{ marginLeft: 6, fontSize: '0.6rem', color: '#cba8a8', fontFamily: 'Roboto, sans-serif', fontStyle: 'italic' }}>
+              <div style={{ marginLeft: 6, fontSize: '0.6rem', color: '#A6A09C', fontFamily: 'Roboto, sans-serif', fontStyle: 'italic' }}>
                 {hLevel === 'h1' ? '— Large title' : hLevel === 'h2' ? '— Section heading' : '— Sub-heading'}
               </div>
             </div>
@@ -1205,6 +1367,7 @@ function App() {
       case 'image': return <ImageBlock block={block} onUpdate={updateBlock} />;
       case 'button': return <ButtonBlock block={block} onUpdate={updateBlock} slides={slides} />;
       case 'quiz': return <QuizBlock block={block} onUpdate={updateBlock} />;
+      case 'game_quiz': return <GameQuizBlock block={block} onUpdate={updateBlock} />;
       case 'flashcard': return <FlashcardBlock block={block} onUpdate={updateBlock} />;
       case 'video': return <VideoBlock block={block} onUpdate={updateBlock} />;
       case 'interactive-video': return <InteractiveVideoBlock block={block} onUpdate={updateBlock} readOnly={isPreviewOpen} />;
@@ -1230,7 +1393,7 @@ function App() {
       case 'statement': return <StatementBlock block={block} onUpdate={updateBlock} />;
       default:
         return (
-          <div style={{ color: '#B08080', fontSize: '0.8125rem', padding: '1rem', background: '#FFF5F5', borderRadius: 8, border: '1px dashed #E8C8C8' }}>
+          <div style={{ color: '#8E8986', fontSize: '0.8125rem', padding: '1rem', background: '#FFFDD0', borderRadius: 8, border: '1px dashed #E8DDCD' }}>
             Unsupported block: {block.type}
           </div>
         );
@@ -1283,6 +1446,7 @@ function App() {
           onCreateNew={handleCreateNewCourse}
           onOpenCourse={handleOpenCourse}
           onOpenAIGenerator={() => setIsAIGeneratorOpen(true)}
+          onImportScorm={handleScormImport}
         />
         <AICourseGeneratorModal
           isOpen={isAIGeneratorOpen}
@@ -1297,98 +1461,78 @@ function App() {
     <>
       <div className="cf-root">
         {/* Header */}
-        <header className="cf-header" style={{ display: 'flex', alignItems: 'center', gap: 0, padding: '0 14px' }}>
+        <header className="cf-header" style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '0 16px', justifyContent: 'space-between' }}>
 
-          {/* ── Left: Brand + Dashboard ── */}
+          {/* ── Left: Brand & Breadcrumbs ── */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-            <div className="cf-logo">
-              <div className="cf-logo-icon">
-                <BookOpen style={{ width: 16, height: 16 }} />
+            {/* Logo */}
+            <div className="cf-logo" onClick={handleBackToDashboard} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div className="cf-logo-icon" style={{ background: '#E36E2C', width: '24px', height: '24px', borderRadius: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <BookOpen style={{ width: 13, height: 13, color: '#ffffff' }} />
               </div>
-              <span className="cf-logo-text">CourseForge</span>
+              <span className="cf-logo-text" style={{ fontWeight: 700, color: '#1A1A1A', fontSize: '0.95rem' }}>CourseForge</span>
             </div>
-            <div className="cf-logo-sep" />
-            <button
-              onClick={handleBackToDashboard}
-              className="cf-btn cf-btn-xapi"
-              style={{ height: 30, padding: '0 10px', fontSize: '0.73rem', gap: '4px' }}
-            >
-              <ChevronRight style={{ width: 12, height: 12, transform: 'rotate(180deg)' }} />
-              Dashboard
-            </button>
-            <div style={{ width: 1, height: 20, background: 'rgba(255,255,255,0.1)', margin: '0 4px' }} />
+
+            {/* Extremely low opacity vertical divider */}
+            <div style={{ width: '1px', height: '16px', background: 'rgba(0, 0, 0, 0.08)', margin: '0 4px' }} />
+
+            {/* Breadcrumb Navigation */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                onClick={handleBackToDashboard}
+                className="cf-breadcrumb-link"
+              >
+                Dashboard
+              </button>
+
+              <span className="cf-breadcrumb-separator" style={{ color: 'rgba(0, 0, 0, 0.15)', fontSize: '0.85rem', userSelect: 'none' }}>/</span>
+
+              {/* Editable Course Title Container */}
+              <div className="cf-title-input-container" style={{ display: 'flex', alignItems: 'center', gap: '6px', position: 'relative' }}>
+                <input
+                  value={courseTitle}
+                  onChange={(e) => setCourseTitle(e.target.value)}
+                  className="cf-title-input-editable"
+                  placeholder="Untitled Course"
+                />
+                <Pencil className="cf-title-edit-icon" style={{ width: 11, height: 11, color: 'rgba(0, 0, 0, 0.3)', pointerEvents: 'none' }} />
+              </div>
+
+              {/* Icon-Only Save Button */}
+              <button
+                id="cf-save-btn"
+                onClick={handleSave}
+                className={`cf-btn-icon-save${hasUnsaved ? ' unsaved' : ''}${!hasUnsaved && saveToast ? ' saved' : ''}`}
+                title="Save draft (Ctrl+S)"
+              >
+                <Save style={{ width: 13, height: 13 }} />
+                {hasUnsaved && <span className="cf-save-icon-unsaved-dot" />}
+              </button>
+            </div>
           </div>
 
-          {/* ── Centre: Course Title ── */}
-          <input
-            value={courseTitle}
-            onChange={(e) => setCourseTitle(e.target.value)}
-            className="cf-title-input"
-            placeholder="Untitled Course"
-            style={{ flex: 1, minWidth: 0, margin: '0 10px' }}
-          />
-
-          {/* ── Right: Pass Score + Actions ── */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
-
-            {/* Save */}
-            <button
-              id="cf-save-btn"
-              onClick={handleSave}
-              className={`cf-btn cf-btn-save${!hasUnsaved && saveToast ? ' saved' : ''}`}
-              title="Save draft (Ctrl+S)"
-              style={{ height: 30, padding: '0 11px', gap: '5px' }}
-            >
-              {hasUnsaved && <span className="cf-unsaved-dot" title="Unsaved changes" />}
-              <Save style={{ width: 12, height: 12 }} />
-              Save
-            </button>
+          {/* ── Right: Consolidated Actions ── */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
 
             {/* Preview */}
             <button
               onClick={handleOpenPreview}
               disabled={isPreviewLoading}
-              className="cf-btn cf-btn-preview"
+              className="cf-btn cf-btn-secondary cf-btn-preview"
               style={{ height: 30, padding: '0 11px', gap: '5px' }}
             >
               {isPreviewLoading
-                ? <span className="cf-spin" style={{ display: 'inline-block', width: 12, height: 12, border: '2px solid rgba(255,255,255,0.3)', borderTopColor: 'white', borderRadius: '50%' }} />
+                ? <span className="cf-spin" style={{ display: 'inline-block', width: 12, height: 12, border: '2px solid rgba(255, 255, 255, 0.3)', borderTopColor: 'white', borderRadius: '50%' }} />
                 : <Eye style={{ width: 13, height: 13 }} />}
               {isPreviewLoading ? 'Building…' : 'Preview'}
             </button>
 
-            {/* AI Course Generate */}
-            <button
-              onClick={() => setIsAIGeneratorOpen(true)}
-              className="cf-btn cf-btn-ai"
-              title="Generate entire course with AI"
-              style={{ height: 30, padding: '0 11px', gap: '5px', background: 'linear-gradient(135deg, #6366f1 0%, #a855f7 100%)', border: 'none' }}
-            >
-              <Sparkles style={{ width: 13, height: 13, color: '#ffffff' }} />
-              AI Course
-            </button>
-
-            {/* AI Generate */}
-            <button
-              onClick={openAIModal}
-              disabled={isGenerating || !activeSlideId}
-              className="cf-btn cf-btn-ai"
-              title="Generate block with AI"
-              style={{ height: 30, padding: '0 11px', gap: '5px' }}
-            >
-              {isGenerating
-                ? <span className="cf-spin" style={{ display: 'inline-block', width: 12, height: 12, border: '2px solid rgba(255,255,255,0.3)', borderTopColor: 'white', borderRadius: '50%' }} />
-                : <Sparkles style={{ width: 13, height: 13 }} />
-              }
-              {isGenerating ? 'Generating…' : 'AI'}
-            </button>
-
-            {/* Export dropdown */}
+            {/* Export dropdown (light grey button style) */}
             <div ref={exportMenuRef} style={{ position: 'relative' }}>
               <button
                 onClick={() => !isExporting && setIsExportMenuOpen(prev => !prev)}
                 disabled={isExporting}
-                className="cf-btn cf-btn-scorm"
+                className="cf-btn cf-btn-light-grey cf-btn-export"
                 style={{ height: 30, padding: '0 11px', gap: '5px', minWidth: 'unset' }}
               >
                 <Download style={{ width: 13, height: 13 }} />
@@ -1396,61 +1540,88 @@ function App() {
                 <ChevronDown style={{ width: 11, height: 11, marginLeft: 2, transform: isExportMenuOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s' }} />
               </button>
               {isExportMenuOpen && !isExporting && (
-                <div style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0, minWidth: 185, background: '#fff', border: '1px solid #EAD0D0', borderRadius: 6, boxShadow: '0 8px 28px rgba(15,23,42,0.13)', padding: '4px', zIndex: 30 }}>
+                <div className="cf-dark-dropdown">
                   <button
                     type="button"
                     onClick={() => { setIsExportMenuOpen(false); handleExportScorm(); }}
-                    style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '8px', background: 'transparent', color: '#8b1a1a', border: 'none', borderRadius: 4, padding: '8px 10px', cursor: 'pointer', fontFamily: 'Roboto', fontWeight: 600, fontSize: '0.8rem', transition: 'background 0.1s' }}
-                    onMouseEnter={e => e.currentTarget.style.background = '#fff5f5'}
-                    onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                    className="cf-dark-dropdown-item"
                   >
                     <Download style={{ width: 13, height: 13 }} /> Export as SCORM 1.2
                   </button>
                   <button
                     type="button"
                     onClick={() => { setIsExportMenuOpen(false); handleExportScorm2004(); }}
-                    style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '8px', background: 'transparent', color: '#8b1a1a', border: 'none', borderRadius: 4, padding: '8px 10px', cursor: 'pointer', fontFamily: 'Roboto', fontWeight: 600, fontSize: '0.8rem', transition: 'background 0.1s' }}
-                    onMouseEnter={e => e.currentTarget.style.background = '#fff5f5'}
-                    onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                    className="cf-dark-dropdown-item"
                   >
                     <Download style={{ width: 13, height: 13 }} /> Export as SCORM 2004
                   </button>
                   <button
                     type="button"
                     onClick={() => { setIsExportMenuOpen(false); handleExportOffline(); }}
-                    style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '8px', background: 'transparent', color: '#8b1a1a', border: 'none', borderRadius: 4, padding: '8px 10px', cursor: 'pointer', fontFamily: 'Roboto', fontWeight: 600, fontSize: '0.8rem', transition: 'background 0.1s' }}
-                    onMouseEnter={e => e.currentTarget.style.background = '#fff5f5'}
-                    onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                    className="cf-dark-dropdown-item"
                   >
                     <Download style={{ width: 13, height: 13 }} /> Export as executable file
                   </button>
                   <button
                     type="button"
                     onClick={() => { setIsExportMenuOpen(false); handleExportXapi(); }}
-                    style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '8px', background: 'transparent', color: '#8b1a1a', border: 'none', borderRadius: 4, padding: '8px 10px', cursor: 'pointer', fontFamily: 'Roboto', fontWeight: 600, fontSize: '0.8rem', transition: 'background 0.1s' }}
-                    onMouseEnter={e => e.currentTarget.style.background = '#fff5f5'}
-                    onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                    className="cf-dark-dropdown-item"
                   >
                     <Globe style={{ width: 13, height: 13 }} /> Export as xAPI
                   </button>
                 </div>
               )}
             </div>
+
+            {/* AI Assistant consolidated dropdown (light grey style) */}
+            <div ref={aiMenuRef} style={{ position: 'relative' }}>
+              <button
+                onClick={() => setIsAIMenuOpen(prev => !prev)}
+                className="cf-btn cf-btn-light-grey cf-btn-ai-assistant"
+                style={{ height: 30, padding: '0 11px', gap: '5px' }}
+              >
+                <Sparkles style={{ width: 13, height: 13 }} />
+                AI Assistant
+                <ChevronDown style={{ width: 11, height: 11, marginLeft: 2, transform: isAIMenuOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s' }} />
+              </button>
+              {isAIMenuOpen && (
+                <div className="cf-dark-dropdown">
+                  <button
+                    type="button"
+                    disabled={isGenerating || !activeSlideId}
+                    onClick={() => { setIsAIMenuOpen(false); openAIModal(); }}
+                    className="cf-dark-dropdown-item"
+                    title={!activeSlideId ? 'Please select a slide first' : 'Generate block content with AI'}
+                  >
+                    <Sparkles style={{ width: 13, height: 13 }} /> Generate Block with AI
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setIsAIMenuOpen(false); setIsAIGeneratorOpen(true); }}
+                    className="cf-dark-dropdown-item"
+                    title="Generate entire course with AI"
+                  >
+                    <Sparkles style={{ width: 13, height: 13 }} /> Generate Course with AI
+                  </button>
+                </div>
+              )}
+            </div>
+
           </div>
         </header>
 
         {/* Export Progress Bar */}
         {isExporting && exportProgress > 0 && (
           <div style={{
-            position: 'fixed', top: 64, right: 24, zIndex: 9999,
+            position: 'fixed', top: 48, right: 24, zIndex: 9999,
             width: 320, background: 'white', borderRadius: 12,
             boxShadow: '0 8px 32px rgba(139,26,26,0.18), 0 2px 8px rgba(0,0,0,0.08)',
-            border: '1px solid #f0e0e0', overflow: 'hidden',
+            border: '1px solid #E8DDCD', overflow: 'hidden',
             animation: 'cf-block-enter 0.3s ease',
           }}>
             <div style={{ padding: '14px 16px 10px', display: 'flex', alignItems: 'center', gap: 10 }}>
               {exportProgress < 100 ? (
-                <span className="cf-spin" style={{ display: 'inline-block', width: 16, height: 16, border: '2.5px solid #EAD0D0', borderTopColor: '#8B1A1A', borderRadius: '50%', flexShrink: 0 }} />
+                <span className="cf-spin" style={{ display: 'inline-block', width: 16, height: 16, border: '2.5px solid #E8DDCD', borderTopColor: '#E36E2C', borderRadius: '50%', flexShrink: 0 }} />
               ) : (
                 <span style={{ fontSize: 16 }}>✅</span>
               )}
@@ -1459,13 +1630,13 @@ function App() {
                   {exportLabel}
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 }}>
-                  <div style={{ fontSize: '0.6875rem', color: '#8b6060' }}>
+                  <div style={{ fontSize: '0.6875rem', color: '#736F6D' }}>
                     {exportProgress}%
                   </div>
                   {exportProgress < 100 && (
                     <button
                       onClick={() => exportAbortController.current?.abort()}
-                      style={{ background: 'transparent', border: '1px solid #ead0d0', color: '#8b1a1a', borderRadius: 4, padding: '2px 8px', fontSize: 10, cursor: 'pointer', fontWeight: 600 }}
+                      style={{ background: 'transparent', border: '1px solid #E8DDCD', color: '#E36E2C', borderRadius: 4, padding: '2px 8px', fontSize: 10, cursor: 'pointer', fontWeight: 600 }}
                     >
                       Cancel
                     </button>
@@ -1473,13 +1644,13 @@ function App() {
                 </div>
               </div>
             </div>
-            <div style={{ height: 4, background: '#f0e0e0' }}>
+            <div style={{ height: 4, background: '#E8DDCD' }}>
               <div style={{
                 height: '100%',
                 width: `${exportProgress}%`,
                 background: exportProgress === 100
                   ? 'linear-gradient(90deg, #16a34a, #22c55e)'
-                  : 'linear-gradient(90deg, #8B1A1A, #C0392B)',
+                  : 'linear-gradient(90deg, #E36E2C, #D85E1B)',
                 borderRadius: 4,
                 transition: 'width 0.4s ease',
               }} />
@@ -1488,15 +1659,14 @@ function App() {
         )}
 
         <div className="cf-layout">
-          {/* Sidebar */}
-          <aside className="cf-sidebar">
+          {/* Sidebar Wrapper */}
+          <div className="cf-sidebar-wrapper">
+            <aside className={`cf-sidebar ${isSidebarCollapsed ? 'collapsed' : ''}`}>
             {/* Tab Strip */}
-            <div style={{ display: 'flex', gap: '3px', padding: '0 0 12px 0', borderBottom: '1px solid #f0e0e0', marginBottom: '10px' }}>
+            <div style={{ display: 'flex', gap: '3px', padding: '0 0 12px 0', borderBottom: '1px solid #E8DDCD', marginBottom: '10px' }}>
               {[
                 { id: 'content', label: 'Content' },
-                { id: 'assess', label: 'Quiz' },
                 { id: 'slide', label: 'Slide' },
-                { id: 'import', label: 'Import' },
               ].map(tab => (
                 <button
                   key={tab.id}
@@ -1504,9 +1674,9 @@ function App() {
                   style={{
                     flex: 1,
                     padding: '5px 2px',
-                    background: sidebarTab === tab.id ? '#8b1a1a' : 'transparent',
-                    color: sidebarTab === tab.id ? '#fff' : '#8b6060',
-                    border: '1px solid ' + (sidebarTab === tab.id ? '#8b1a1a' : '#ead0d0'),
+                    background: sidebarTab === tab.id ? '#E36E2C' : 'transparent',
+                    color: sidebarTab === tab.id ? '#fff' : '#736F6D',
+                    border: '1px solid ' + (sidebarTab === tab.id ? '#E36E2C' : '#E8DDCD'),
                     borderRadius: '4px',
                     fontSize: '0.67rem',
                     fontWeight: 700,
@@ -1522,7 +1692,7 @@ function App() {
 
             {/* ── Content Tab ── */}
             {sidebarTab === 'content' && (
-              <div className="cf-sidebar-section" style={{ opacity: activeSlideId ? 1 : 0.5, pointerEvents: activeSlideId ? 'auto' : 'none' }}>
+              <div className="cf-sidebar-section">
                 {activeSlide?.type === 'canvas' ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                     {/* Add to Canvas Section */}
@@ -1545,11 +1715,11 @@ function App() {
                       onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#fff1f2'}
                       onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#fcf8f8'}
                     >
-                      <span style={{ fontSize: '0.6rem', fontWeight: 700, color: '#8b6060', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Basic</span>
+                      <span style={{ fontSize: '0.6rem', fontWeight: 700, color: '#736F6D', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Basic</span>
                       {basicShapesOpen ? (
-                        <ChevronDown style={{ width: 12, height: 12, color: '#8b6060' }} />
+                        <ChevronDown style={{ width: 12, height: 12, color: '#736F6D' }} />
                       ) : (
-                        <ChevronRight style={{ width: 12, height: 12, color: '#8b6060' }} />
+                        <ChevronRight style={{ width: 12, height: 12, color: '#736F6D' }} />
                       )}
                     </div>
                     {basicShapesOpen && (
@@ -1564,7 +1734,7 @@ function App() {
                             key={type}
                             onClick={() => canvasBlockRef.current?.addItem(type)}
                             className="cf-sidebar-btn"
-                            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', border: '1px solid #ead0d0', background: '#fff', borderRadius: 8, padding: '0.5rem', cursor: 'pointer', fontFamily: 'Roboto', fontSize: '0.75rem', fontWeight: 600 }}
+                            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', border: '1px solid #E8DDCD', background: '#fff', borderRadius: 8, padding: '0.5rem', cursor: 'pointer', fontFamily: 'Roboto', fontSize: '0.75rem', fontWeight: 600 }}
                           >
                             <span style={{ fontSize: '1rem', lineHeight: 1 }}>{icon}</span> {label}
                           </button>
@@ -1572,9 +1742,9 @@ function App() {
                         <button
                           onClick={() => canvasBlockRef.current?.triggerImageUpload()}
                           className="cf-sidebar-btn"
-                          style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', border: '1px solid #ead0d0', background: '#fff', borderRadius: 8, padding: '0.5rem', cursor: 'pointer', fontFamily: 'Roboto', fontSize: '0.75rem', fontWeight: 600, gridColumn: 'span 2', justifyContent: 'center' }}
+                          style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', border: '1px solid #E8DDCD', background: '#fff', borderRadius: 8, padding: '0.5rem', cursor: 'pointer', fontFamily: 'Roboto', fontSize: '0.75rem', fontWeight: 600, gridColumn: 'span 2', justifyContent: 'center' }}
                         >
-                          <ImageIcon style={{ width: 14, height: 14, color: '#8b1a1a' }} /> Add Image
+                          <ImageIcon style={{ width: 14, height: 14, color: '#E36E2C' }} /> Add Image
                         </button>
                       </div>
                     )}
@@ -1597,11 +1767,11 @@ function App() {
                       onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#fff1f2'}
                       onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#fcf8f8'}
                     >
-                      <span style={{ fontSize: '0.6rem', fontWeight: 700, color: '#8b6060', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Extended</span>
+                      <span style={{ fontSize: '0.6rem', fontWeight: 700, color: '#736F6D', textTransform: 'uppercase', letterSpacing: '0.08em' }}>Extended</span>
                       {extendedShapesOpen ? (
-                        <ChevronDown style={{ width: 12, height: 12, color: '#8b6060' }} />
+                        <ChevronDown style={{ width: 12, height: 12, color: '#736F6D' }} />
                       ) : (
-                        <ChevronRight style={{ width: 12, height: 12, color: '#8b6060' }} />
+                        <ChevronRight style={{ width: 12, height: 12, color: '#736F6D' }} />
                       )}
                     </div>
                     {extendedShapesOpen && (
@@ -1620,7 +1790,7 @@ function App() {
                             key={type}
                             onClick={() => canvasBlockRef.current?.addItem(type)}
                             className="cf-sidebar-btn"
-                            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', border: '1px solid #ead0d0', background: '#fff', borderRadius: 8, padding: '0.5rem', cursor: 'pointer', fontFamily: 'Roboto', fontSize: '0.75rem', fontWeight: 600 }}
+                            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', border: '1px solid #E8DDCD', background: '#fff', borderRadius: 8, padding: '0.5rem', cursor: 'pointer', fontFamily: 'Roboto', fontSize: '0.75rem', fontWeight: 600 }}
                           >
                             <span style={{ fontSize: '1rem', lineHeight: 1 }}>{icon}</span> {label}
                           </button>
@@ -1641,10 +1811,10 @@ function App() {
                             onChange={e => canvasBlockRef.current?.commitCanvasBg?.(e.target.value)}
                             style={{
                               width: 28, height: 28, padding: 2,
-                              border: '1px solid #ead0d0', borderRadius: 6, cursor: 'pointer',
+                              border: '1px solid #E8DDCD', borderRadius: 6, cursor: 'pointer',
                             }}
                           />
-                          <span style={{ color: '#8b6060', fontSize: '0.7rem', fontVariantNumeric: 'tabular-nums' }}>
+                          <span style={{ color: '#736F6D', fontSize: '0.7rem', fontVariantNumeric: 'tabular-nums' }}>
                             {activeSlide.canvasBg || '#ffffff'}
                           </span>
                         </div>
@@ -1656,7 +1826,7 @@ function App() {
                     {/* Selected Item Properties Section */}
                     {selectedCanvasItemId ? (() => {
                       const selectedItem = activeSlide.items?.find(i => i.id === selectedCanvasItemId);
-                      if (!selectedItem) return <div style={{ fontSize: '0.72rem', color: '#8b6060', fontStyle: 'italic', textAlign: 'center', padding: '10px 0' }}>Select an element to edit properties.</div>;
+                      if (!selectedItem) return <div style={{ fontSize: '0.72rem', color: '#736F6D', fontStyle: 'italic', textAlign: 'center', padding: '10px 0' }}>Select an element to edit properties.</div>;
                       
                       const typeLabel = {
                         rect: 'Rectangle', circle: 'Circle', triangle: 'Triangle',
@@ -1666,15 +1836,58 @@ function App() {
                         pentagon: 'Pentagon', 'speech-bubble': 'Speech Bubble', banner: 'Banner',
                       }[selectedItem.type] || selectedItem.type;
 
+                      const widthInputValue = canvasSizeDraft.itemId === selectedItem.id
+                        ? canvasSizeDraft.w
+                        : formatCanvasMeasure(selectedItem.w);
+                      const heightInputValue = canvasSizeDraft.itemId === selectedItem.id
+                        ? canvasSizeDraft.h
+                        : formatCanvasMeasure(selectedItem.h);
+                      const beginCanvasSizeDraft = () => {
+                        setCanvasSizeDraft({
+                          itemId: selectedItem.id,
+                          w: formatCanvasMeasure(selectedItem.w),
+                          h: formatCanvasMeasure(selectedItem.h),
+                        });
+                      };
+                      const updateCanvasSizeDraft = (axis, rawValue) => {
+                        setCanvasSizeDraft(prev => ({
+                          itemId: selectedItem.id,
+                          w: axis === 'w'
+                            ? rawValue
+                            : prev.itemId === selectedItem.id ? prev.w : formatCanvasMeasure(selectedItem.w),
+                          h: axis === 'h'
+                            ? rawValue
+                            : prev.itemId === selectedItem.id ? prev.h : formatCanvasMeasure(selectedItem.h),
+                        }));
+
+                        if (rawValue.trim() === '') return;
+                        const parsedValue = Number(rawValue);
+                        if (!Number.isFinite(parsedValue)) return;
+
+                        canvasBlockRef.current?.patchItem?.(selectedItem.id, {
+                          [axis]: clampCanvasMeasure(parsedValue, selectedItem, axis),
+                        });
+                      };
+                      const commitCanvasSizeDraft = (axis, rawValue) => {
+                        const parsedValue = Number(rawValue);
+                        const currentValue = Number.isFinite(parsedValue)
+                          ? clampCanvasMeasure(parsedValue, selectedItem, axis)
+                          : axis === 'w' ? selectedItem.w : selectedItem.h;
+                        if (Number.isFinite(parsedValue)) {
+                          canvasBlockRef.current?.patchItem?.(selectedItem.id, { [axis]: currentValue });
+                        }
+                        setCanvasSizeDraft({ itemId: null, w: '', h: '' });
+                      };
+
                       return (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', padding: '0 8px' }}>
-                          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#8b1a1a', textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: '1px solid #f0e0e0', paddingBottom: 6 }}>
+                          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#E36E2C', textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: '1px solid #E8DDCD', paddingBottom: 6 }}>
                             ✏️ Edit {typeLabel}
                           </div>
 
                           {selectedItem.type !== 'image' && (
                             <div>
-                              <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#8b6060', marginBottom: 6, textTransform: 'uppercase' }}>
+                              <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#736F6D', marginBottom: 6, textTransform: 'uppercase' }}>
                                 {selectedItem.type === 'text' ? 'Text Color' : 'Fill Color'}
                               </span>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
@@ -1683,11 +1896,11 @@ function App() {
                                   value={selectedItem.color}
                                   onChange={e => canvasBlockRef.current?.patchItem?.(selectedItem.id, { color: e.target.value })}
                                   style={{
-                                    width: 32, height: 32, border: '1px solid #ead0d0',
+                                    width: 32, height: 32, border: '1px solid #E8DDCD',
                                     borderRadius: 6, cursor: 'pointer', padding: 2,
                                   }}
                                 />
-                                <span style={{ color: '#8b6060', fontSize: '0.7rem', fontVariantNumeric: 'tabular-nums' }}>
+                                <span style={{ color: '#736F6D', fontSize: '0.7rem', fontVariantNumeric: 'tabular-nums' }}>
                                   {selectedItem.color}
                                 </span>
                               </div>
@@ -1699,7 +1912,7 @@ function App() {
                                     onClick={() => canvasBlockRef.current?.patchItem?.(selectedItem.id, { color: c })}
                                     style={{
                                       width: 18, height: 18, borderRadius: 4, background: c, cursor: 'pointer',
-                                      border: c === selectedItem.color ? '2px solid #8b1a1a' : '1px solid #ead0d0',
+                                      border: c === selectedItem.color ? '2px solid #E36E2C' : '1px solid #E8DDCD',
                                       boxSizing: 'border-box',
                                     }}
                                   />
@@ -1711,7 +1924,7 @@ function App() {
                           {/* ── Border / Stroke (shapes & image only) ───────── */}
                           {selectedItem.type !== 'text' && (
                             <div>
-                              <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#8b6060', marginBottom: 6, textTransform: 'uppercase' }}>
+                              <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#736F6D', marginBottom: 6, textTransform: 'uppercase' }}>
                                 Border
                               </span>
 
@@ -1721,17 +1934,17 @@ function App() {
                                   type="color"
                                   value={selectedItem.strokeColor || '#111827'}
                                   onChange={e => canvasBlockRef.current?.patchItem?.(selectedItem.id, { strokeColor: e.target.value })}
-                                  style={{ width: 32, height: 32, border: '1px solid #ead0d0', borderRadius: 6, cursor: 'pointer', padding: 2, flexShrink: 0 }}
+                                  style={{ width: 32, height: 32, border: '1px solid #E8DDCD', borderRadius: 6, cursor: 'pointer', padding: 2, flexShrink: 0 }}
                                   title="Border color"
                                 />
-                                <span style={{ color: '#8b6060', fontSize: '0.7rem', fontVariantNumeric: 'tabular-nums', flex: 1 }}>
+                                <span style={{ color: '#736F6D', fontSize: '0.7rem', fontVariantNumeric: 'tabular-nums', flex: 1 }}>
                                   {selectedItem.strokeColor || '#111827'}
                                 </span>
                                 {(selectedItem.strokeWidth || 0) > 0 && (
                                   <button
                                     onClick={() => canvasBlockRef.current?.patchItem?.(selectedItem.id, { strokeWidth: 0 })}
                                     title="Remove border"
-                                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#b08080', fontSize: '0.75rem', padding: '2px 4px', lineHeight: 1, flexShrink: 0 }}
+                                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8E8986', fontSize: '0.75rem', padding: '2px 4px', lineHeight: 1, flexShrink: 0 }}
                                   >
                                     ✕
                                   </button>
@@ -1744,9 +1957,9 @@ function App() {
                                   type="range" min={0} max={16} step={1}
                                   value={selectedItem.strokeWidth || 0}
                                   onChange={e => canvasBlockRef.current?.patchItem?.(selectedItem.id, { strokeWidth: Number(e.target.value) })}
-                                  style={{ flex: 1, accentColor: '#8b1a1a' }}
+                                  style={{ flex: 1, accentColor: '#E36E2C' }}
                                 />
-                                <span style={{ fontSize: '0.68rem', color: '#8b6060', fontVariantNumeric: 'tabular-nums', minWidth: 28, textAlign: 'right' }}>
+                                <span style={{ fontSize: '0.68rem', color: '#736F6D', fontVariantNumeric: 'tabular-nums', minWidth: 28, textAlign: 'right' }}>
                                   {selectedItem.strokeWidth || 0}px
                                 </span>
                               </div>
@@ -1760,7 +1973,7 @@ function App() {
                                     title={c}
                                     style={{
                                       width: 18, height: 18, borderRadius: 4, background: c, cursor: 'pointer',
-                                      border: c === (selectedItem.strokeColor || '#111827') ? '2px solid #8b1a1a' : '1px solid #ead0d0',
+                                      border: c === (selectedItem.strokeColor || '#111827') ? '2px solid #E36E2C' : '1px solid #E8DDCD',
                                       boxSizing: 'border-box',
                                     }}
                                   />
@@ -1773,7 +1986,7 @@ function App() {
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                               {/* Font Family Dropdown */}
                               <div>
-                                <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#8b6060', marginBottom: 4, textTransform: 'uppercase' }}>
+                                <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#736F6D', marginBottom: 4, textTransform: 'uppercase' }}>
                                   Font Family
                                 </span>
                                 <select
@@ -1783,11 +1996,11 @@ function App() {
                                     width: '100%',
                                     padding: '6px',
                                     background: '#fff',
-                                    border: '1px solid #ead0d0',
+                                    border: '1px solid #E8DDCD',
                                     borderRadius: 5,
                                     fontSize: '0.75rem',
                                     outline: 'none',
-                                    color: '#8b1a1a',
+                                    color: '#E36E2C',
                                     cursor: 'pointer',
                                     fontFamily: 'Roboto, sans-serif'
                                   }}
@@ -1808,28 +2021,28 @@ function App() {
 
                               {/* Font Size Slider */}
                               <div>
-                                <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#8b6060', marginBottom: 4, textTransform: 'uppercase' }}>
+                                <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#736F6D', marginBottom: 4, textTransform: 'uppercase' }}>
                                   Font Size — {selectedItem.fontSize}px
                                 </span>
                                 <input
                                   type="range" min="8" max="60"
                                   value={selectedItem.fontSize}
                                   onChange={e => canvasBlockRef.current?.patchItem?.(selectedItem.id, { fontSize: Number(e.target.value) })}
-                                  style={{ width: '100%', accentColor: '#8b1a1a' }}
+                                  style={{ width: '100%', accentColor: '#E36E2C' }}
                                 />
                               </div>
 
                               {/* Text Style (Bold, Italic, Underline) */}
                               <div>
-                                <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#8b6060', marginBottom: 4, textTransform: 'uppercase' }}>
+                                <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#736F6D', marginBottom: 4, textTransform: 'uppercase' }}>
                                   Text Style
                                 </span>
                                 <div style={{ display: 'flex', gap: 6 }}>
                                   <button
                                     onClick={() => canvasBlockRef.current?.patchItem?.(selectedItem.id, { fontWeight: selectedItem.fontWeight === 'bold' ? 'normal' : 'bold' })}
                                     style={{
-                                      flex: 1, padding: '6px 4px', border: '1px solid #ead0d0', borderRadius: 5, cursor: 'pointer', fontSize: '0.75rem', fontWeight: 'bold',
-                                      background: selectedItem.fontWeight === 'bold' ? '#ead0d0' : '#fff', color: '#8b1a1a', transition: 'all 0.1s'
+                                      flex: 1, padding: '6px 4px', border: '1px solid #E8DDCD', borderRadius: 5, cursor: 'pointer', fontSize: '0.75rem', fontWeight: 'bold',
+                                      background: selectedItem.fontWeight === 'bold' ? '#E8DDCD' : '#fff', color: '#E36E2C', transition: 'all 0.1s'
                                     }}
                                     title="Bold"
                                   >
@@ -1838,8 +2051,8 @@ function App() {
                                   <button
                                     onClick={() => canvasBlockRef.current?.patchItem?.(selectedItem.id, { fontStyle: selectedItem.fontStyle === 'italic' ? 'normal' : 'italic' })}
                                     style={{
-                                      flex: 1, padding: '6px 4px', border: '1px solid #ead0d0', borderRadius: 5, cursor: 'pointer', fontSize: '0.75rem', fontStyle: 'italic',
-                                      background: selectedItem.fontStyle === 'italic' ? '#ead0d0' : '#fff', color: '#8b1a1a', transition: 'all 0.1s'
+                                      flex: 1, padding: '6px 4px', border: '1px solid #E8DDCD', borderRadius: 5, cursor: 'pointer', fontSize: '0.75rem', fontStyle: 'italic',
+                                      background: selectedItem.fontStyle === 'italic' ? '#E8DDCD' : '#fff', color: '#E36E2C', transition: 'all 0.1s'
                                     }}
                                     title="Italic"
                                   >
@@ -1848,8 +2061,8 @@ function App() {
                                   <button
                                     onClick={() => canvasBlockRef.current?.patchItem?.(selectedItem.id, { textDecoration: selectedItem.textDecoration === 'underline' ? 'none' : 'underline' })}
                                     style={{
-                                      flex: 1, padding: '6px 4px', border: '1px solid #ead0d0', borderRadius: 5, cursor: 'pointer', fontSize: '0.75rem', textDecoration: 'underline',
-                                      background: selectedItem.textDecoration === 'underline' ? '#ead0d0' : '#fff', color: '#8b1a1a', transition: 'all 0.1s'
+                                      flex: 1, padding: '6px 4px', border: '1px solid #E8DDCD', borderRadius: 5, cursor: 'pointer', fontSize: '0.75rem', textDecoration: 'underline',
+                                      background: selectedItem.textDecoration === 'underline' ? '#E8DDCD' : '#fff', color: '#E36E2C', transition: 'all 0.1s'
                                     }}
                                     title="Underline"
                                   >
@@ -1860,7 +2073,7 @@ function App() {
 
                               {/* Text Alignment */}
                               <div>
-                                <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#8b6060', marginBottom: 4, textTransform: 'uppercase' }}>
+                                <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#736F6D', marginBottom: 4, textTransform: 'uppercase' }}>
                                   Alignment
                                 </span>
                                 <div style={{ display: 'flex', gap: 4 }}>
@@ -1869,8 +2082,8 @@ function App() {
                                       key={align}
                                       onClick={() => canvasBlockRef.current?.patchItem?.(selectedItem.id, { textAlign: align })}
                                       style={{
-                                        flex: 1, padding: '4px 2px', border: '1px solid #ead0d0', borderRadius: 5, cursor: 'pointer', fontSize: '0.65rem', textTransform: 'capitalize',
-                                        background: (selectedItem.textAlign || 'left') === align ? '#ead0d0' : '#fff', color: '#8b1a1a', transition: 'all 0.1s'
+                                        flex: 1, padding: '4px 2px', border: '1px solid #E8DDCD', borderRadius: 5, cursor: 'pointer', fontSize: '0.65rem', textTransform: 'capitalize',
+                                        background: (selectedItem.textAlign || 'left') === align ? '#E8DDCD' : '#fff', color: '#E36E2C', transition: 'all 0.1s'
                                       }}
                                       title={`${align.charAt(0).toUpperCase() + align.slice(1)} Align`}
                                     >
@@ -1894,12 +2107,12 @@ function App() {
                               onMouseEnter={e => e.currentTarget.style.backgroundColor = '#fff1f2'}
                               onMouseLeave={e => e.currentTarget.style.backgroundColor = '#fcf8f8'}
                             >
-                              <span style={{ fontSize: '0.6rem', fontWeight: 700, color: '#8b6060', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                              <span style={{ fontSize: '0.6rem', fontWeight: 700, color: '#736F6D', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
                                 Position, Size &amp; Rotation
                               </span>
                               {transformOpen
-                                ? <ChevronDown style={{ width: 12, height: 12, color: '#8b6060' }} />
-                                : <ChevronRight style={{ width: 12, height: 12, color: '#8b6060' }} />
+                                ? <ChevronDown style={{ width: 12, height: 12, color: '#736F6D' }} />
+                                : <ChevronRight style={{ width: 12, height: 12, color: '#736F6D' }} />
                               }
                             </div>
 
@@ -1908,59 +2121,57 @@ function App() {
                                 {/* X / Y / W / H grid */}
                                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                                   <div>
-                                    <span style={{ color: '#b08080', fontSize: '0.58rem', display: 'block', marginBottom: 2 }}>X</span>
-                                    <div style={{ background: '#fff5f5', border: '1px solid #ead0d0', borderRadius: 5, padding: '4px 6px', color: '#8b6060', fontSize: '0.7rem', textAlign: 'center' }}>
+                                    <span style={{ color: '#8E8986', fontSize: '0.58rem', display: 'block', marginBottom: 2 }}>X</span>
+                                    <div style={{ background: '#FFFDD0', border: '1px solid #E8DDCD', borderRadius: 5, padding: '4px 6px', color: '#736F6D', fontSize: '0.7rem', textAlign: 'center' }}>
                                       {selectedItem.x.toFixed(1)}%
                                     </div>
                                   </div>
                                   <div>
-                                    <span style={{ color: '#b08080', fontSize: '0.58rem', display: 'block', marginBottom: 2 }}>Y</span>
-                                    <div style={{ background: '#fff5f5', border: '1px solid #ead0d0', borderRadius: 5, padding: '4px 6px', color: '#8b6060', fontSize: '0.7rem', textAlign: 'center' }}>
+                                    <span style={{ color: '#8E8986', fontSize: '0.58rem', display: 'block', marginBottom: 2 }}>Y</span>
+                                    <div style={{ background: '#FFFDD0', border: '1px solid #E8DDCD', borderRadius: 5, padding: '4px 6px', color: '#736F6D', fontSize: '0.7rem', textAlign: 'center' }}>
                                       {selectedItem.y.toFixed(1)}%
                                     </div>
                                   </div>
                                   <div>
-                                    <span style={{ color: '#b08080', fontSize: '0.58rem', display: 'block', marginBottom: 2 }}>W</span>
+                                    <span style={{ color: '#8E8986', fontSize: '0.58rem', display: 'block', marginBottom: 2 }}>W</span>
                                     <input
-                                      type="number" min="5" max="100" step="0.5"
-                                      value={parseFloat(selectedItem.w.toFixed(1))}
-                                      onChange={e => {
-                                        const v = parseFloat(e.target.value);
-                                        if (!isNaN(v)) canvasBlockRef.current?.patchItem?.(selectedItem.id, { w: Math.min(Math.max(v, 5), 100 - selectedItem.x) });
-                                      }}
-                                      style={{ width: '100%', boxSizing: 'border-box', background: '#fff', border: '1px solid #ead0d0', borderRadius: 5, padding: '4px 6px', color: '#8b1a1a', fontSize: '0.7rem', textAlign: 'center', outline: 'none' }}
+                                      type="number" min="5" max={formatCanvasMeasure(100 - selectedItem.x)} step="0.1"
+                                      value={widthInputValue}
+                                      onFocus={beginCanvasSizeDraft}
+                                      onChange={e => updateCanvasSizeDraft('w', e.target.value)}
+                                      onBlur={e => commitCanvasSizeDraft('w', e.target.value)}
+                                      style={{ width: '100%', boxSizing: 'border-box', background: '#fff', border: '1px solid #E8DDCD', borderRadius: 5, padding: '4px 6px', color: '#E36E2C', fontSize: '0.7rem', textAlign: 'center', outline: 'none' }}
                                     />
                                   </div>
                                   <div>
-                                    <span style={{ color: '#b08080', fontSize: '0.58rem', display: 'block', marginBottom: 2 }}>H</span>
+                                    <span style={{ color: '#8E8986', fontSize: '0.58rem', display: 'block', marginBottom: 2 }}>H</span>
                                     <input
-                                      type="number" min="5" max="100" step="0.5"
-                                      value={parseFloat(selectedItem.h.toFixed(1))}
-                                      onChange={e => {
-                                        const v = parseFloat(e.target.value);
-                                        if (!isNaN(v)) canvasBlockRef.current?.patchItem?.(selectedItem.id, { h: Math.min(Math.max(v, 5), 100 - selectedItem.y) });
-                                      }}
-                                      style={{ width: '100%', boxSizing: 'border-box', background: '#fff', border: '1px solid #ead0d0', borderRadius: 5, padding: '4px 6px', color: '#8b1a1a', fontSize: '0.7rem', textAlign: 'center', outline: 'none' }}
+                                      type="number" min="5" max={formatCanvasMeasure(100 - selectedItem.y)} step="0.1"
+                                      value={heightInputValue}
+                                      onFocus={beginCanvasSizeDraft}
+                                      onChange={e => updateCanvasSizeDraft('h', e.target.value)}
+                                      onBlur={e => commitCanvasSizeDraft('h', e.target.value)}
+                                      style={{ width: '100%', boxSizing: 'border-box', background: '#fff', border: '1px solid #E8DDCD', borderRadius: 5, padding: '4px 6px', color: '#E36E2C', fontSize: '0.7rem', textAlign: 'center', outline: 'none' }}
                                     />
                                   </div>
                                 </div>
 
                                 {/* Rotation row */}
                                 <div>
-                                  <span style={{ display: 'block', fontSize: '0.58rem', color: '#b08080', marginBottom: 4, textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.06em' }}>
+                                  <span style={{ display: 'block', fontSize: '0.58rem', color: '#8E8986', marginBottom: 4, textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.06em' }}>
                                     Rotation — {selectedItem.rotation || 0}°
                                   </span>
                                   <div style={{ display: 'flex', gap: 6 }}>
                                     <button
                                       onClick={() => canvasBlockRef.current?.patchItem?.(selectedItem.id, { rotation: ((selectedItem.rotation || 0) + 90) % 360 })}
-                                      style={{ flex: 1, background: '#fff', border: '1px solid #ead0d0', borderRadius: 5, padding: '6px 4px', cursor: 'pointer', color: '#8b1a1a', fontSize: '0.68rem', fontWeight: 600 }}
+                                      style={{ flex: 1, background: '#fff', border: '1px solid #E8DDCD', borderRadius: 5, padding: '6px 4px', cursor: 'pointer', color: '#E36E2C', fontSize: '0.68rem', fontWeight: 600 }}
                                     >
                                       ↻ Rotate 90°
                                     </button>
                                     {(selectedItem.rotation || 0) !== 0 && (
                                       <button
                                         onClick={() => canvasBlockRef.current?.patchItem?.(selectedItem.id, { rotation: 0 })}
-                                        style={{ background: '#fff', border: '1px solid #ead0d0', borderRadius: 5, padding: '6px 8px', cursor: 'pointer', color: '#8b6060', fontSize: '0.68rem', fontWeight: 600 }}
+                                        style={{ background: '#fff', border: '1px solid #E8DDCD', borderRadius: 5, padding: '6px 8px', cursor: 'pointer', color: '#736F6D', fontSize: '0.68rem', fontWeight: 600 }}
                                       >
                                         Reset
                                       </button>
@@ -1972,7 +2183,7 @@ function App() {
                           </div>
 
                           <div>
-                            <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#8b6060', marginBottom: 4, textTransform: 'uppercase' }}>
+                            <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#736F6D', marginBottom: 4, textTransform: 'uppercase' }}>
                               Animation
                             </span>
                             <select
@@ -1982,11 +2193,11 @@ function App() {
                                 width: '100%',
                                 padding: '6px',
                                 background: '#fff',
-                                border: '1px solid #ead0d0',
+                                border: '1px solid #E8DDCD',
                                 borderRadius: 5,
                                 fontSize: '0.75rem',
                                 outline: 'none',
-                                color: '#8b1a1a',
+                                color: '#E36E2C',
                                 cursor: 'pointer',
                                 fontFamily: 'Roboto, sans-serif',
                                 marginBottom: (selectedItem.animation || 'none') !== 'none' ? '8px' : '0px',
@@ -2007,28 +2218,28 @@ function App() {
 
                             {(selectedItem.animation || 'none') !== 'none' && (
                               <div>
-                                <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#8b6060', marginBottom: 4, textTransform: 'uppercase' }}>
+                                <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#736F6D', marginBottom: 4, textTransform: 'uppercase' }}>
                                   Animation Delay — {(selectedItem.animationDelay || 0).toFixed(1)}s
                                 </span>
                                 <input
                                   type="range" min="0" max="10" step="0.1"
                                   value={selectedItem.animationDelay || 0}
                                   onChange={e => canvasBlockRef.current?.patchItem?.(selectedItem.id, { animationDelay: parseFloat(e.target.value) })}
-                                  style={{ width: '100%', accentColor: '#8b1a1a' }}
+                                  style={{ width: '100%', accentColor: '#E36E2C' }}
                                 />
                               </div>
                             )}
                           </div>
 
                           <div>
-                            <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#8b6060', marginBottom: 6, textTransform: 'uppercase' }}>
+                            <span style={{ display: 'block', fontSize: '0.65rem', fontWeight: 700, color: '#736F6D', marginBottom: 6, textTransform: 'uppercase' }}>
                               Layer Order
                             </span>
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                              <button onClick={() => canvasBlockRef.current?.bringForward?.(selectedItem.id)} style={{ background: '#fff', border: '1px solid #ead0d0', borderRadius: 5, padding: '6px 4px', cursor: 'pointer', color: '#8b1a1a', fontSize: '0.65rem', fontWeight: 600 }}>↑ Forward</button>
-                              <button onClick={() => canvasBlockRef.current?.sendBackward?.(selectedItem.id)} style={{ background: '#fff', border: '1px solid #ead0d0', borderRadius: 5, padding: '6px 4px', cursor: 'pointer', color: '#8b1a1a', fontSize: '0.65rem', fontWeight: 600 }}>↓ Backward</button>
-                              <button onClick={() => canvasBlockRef.current?.bringToFront?.(selectedItem.id)} style={{ background: '#fff', border: '1px solid #ead0d0', borderRadius: 5, padding: '6px 4px', cursor: 'pointer', color: '#8b1a1a', fontSize: '0.65rem', fontWeight: 600 }}>⤒ Front</button>
-                              <button onClick={() => canvasBlockRef.current?.sendToBack?.(selectedItem.id)} style={{ background: '#fff', border: '1px solid #ead0d0', borderRadius: 5, padding: '6px 4px', cursor: 'pointer', color: '#8b1a1a', fontSize: '0.65rem', fontWeight: 600 }}>⤓ Back</button>
+                              <button onClick={() => canvasBlockRef.current?.bringForward?.(selectedItem.id)} style={{ background: '#fff', border: '1px solid #E8DDCD', borderRadius: 5, padding: '6px 4px', cursor: 'pointer', color: '#E36E2C', fontSize: '0.65rem', fontWeight: 600 }}>↑ Forward</button>
+                              <button onClick={() => canvasBlockRef.current?.sendBackward?.(selectedItem.id)} style={{ background: '#fff', border: '1px solid #E8DDCD', borderRadius: 5, padding: '6px 4px', cursor: 'pointer', color: '#E36E2C', fontSize: '0.65rem', fontWeight: 600 }}>↓ Backward</button>
+                              <button onClick={() => canvasBlockRef.current?.bringToFront?.(selectedItem.id)} style={{ background: '#fff', border: '1px solid #E8DDCD', borderRadius: 5, padding: '6px 4px', cursor: 'pointer', color: '#E36E2C', fontSize: '0.65rem', fontWeight: 600 }}>⤒ Front</button>
+                              <button onClick={() => canvasBlockRef.current?.sendToBack?.(selectedItem.id)} style={{ background: '#fff', border: '1px solid #E8DDCD', borderRadius: 5, padding: '6px 4px', cursor: 'pointer', color: '#E36E2C', fontSize: '0.65rem', fontWeight: 600 }}>⤓ Back</button>
                             </div>
                           </div>
 
@@ -2045,7 +2256,7 @@ function App() {
                                 canvasBlockRef.current?.deleteItem?.(selectedItem.id);
                                 setSelectedCanvasItemId(null);
                               }}
-                              style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, background: '#fff', border: '1px solid #fca5a5', borderRadius: 6, padding: '8px 8px', cursor: 'pointer', color: '#dc2626', fontSize: '0.72rem', fontWeight: 600, transition: 'all 0.15s' }}
+                              style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, background: '#fff', border: '1px solid #fca5a5', borderRadius: 6, padding: '8px 8px', cursor: 'pointer', color: '#E36E2C', fontSize: '0.72rem', fontWeight: 600, transition: 'all 0.15s' }}
                             >
                               <Trash2 style={{ width: 13, height: 13 }} /> Delete
                             </button>
@@ -2053,10 +2264,10 @@ function App() {
                         </div>
                       );
                     })() : (
-                      <div style={{ padding: '20px 10px', textAlign: 'center', background: '#fff5f5', borderRadius: 8, border: '1px solid #f0d8d8', margin: '10px 0' }}>
-                        <Square style={{ width: 20, height: 20, color: '#b08080', margin: '0 auto 8px' }} />
-                        <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#8b6060' }}>No Element Selected</div>
-                        <div style={{ fontSize: '0.68rem', color: '#b08080', marginTop: 4, lineHeight: 1.3 }}>
+                      <div style={{ padding: '20px 10px', textAlign: 'center', background: '#FFFDD0', borderRadius: 8, border: '1px solid #E8DDCD', margin: '10px 0' }}>
+                        <Square style={{ width: 20, height: 20, color: '#8E8986', margin: '0 auto 8px' }} />
+                        <div style={{ fontSize: '0.75rem', fontWeight: 600, color: '#736F6D' }}>No Element Selected</div>
+                        <div style={{ fontSize: '0.68rem', color: '#8E8986', marginTop: 4, lineHeight: 1.3 }}>
                           Click on any text, shape, or image inside the canvas to edit its properties here.
                         </div>
                       </div>
@@ -2069,122 +2280,264 @@ function App() {
                         Select a slide to add blocks.
                       </div>
                     )}
-                    <span className="cf-sidebar-label">Content</span>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', marginBottom: '12px' }}>
-                      {[
-                        { type: 'heading', icon: <Heading1 style={{ width: 14, height: 14 }} />, label: 'Heading' },
-                        { type: 'text', icon: <Type style={{ width: 14, height: 14 }} />, label: 'Text' },
-                        { type: 'image', icon: <ImageIcon style={{ width: 14, height: 14 }} />, label: 'Image' },
-                        { type: 'button', icon: <MousePointerClick style={{ width: 14, height: 14 }} />, label: 'Button' },
-                        { type: 'flashcard', icon: <CreditCard style={{ width: 14, height: 14 }} />, label: 'Flashcard' },
-                        { type: 'video', icon: <Video style={{ width: 14, height: 14 }} />, label: 'Video' },
-                        { type: 'interactive-video', icon: <Play style={{ width: 14, height: 14 }} />, label: 'Int. Video' },
-                        { type: 'storyline-video', icon: <Play style={{ width: 14, height: 14, color: '#e11d48' }} />, label: 'Storyline Video' },
-                        { type: 'image-hotspot', icon: <MousePointerClick style={{ width: 14, height: 14 }} />, label: 'Image Hotspot' },
-                        { type: '360-image-hotspot', icon: <Globe style={{ width: 14, height: 14 }} />, label: '360° Hotspot' },
-                        { type: 'image-stack', icon: <Layers style={{ width: 14, height: 14 }} />, label: 'Img Stack' },
-                        { type: 'quote', icon: <Quote style={{ width: 14, height: 14 }} />, label: 'Quote' },
-                        { type: 'process', icon: <Layers style={{ width: 14, height: 14 }} />, label: 'Process' },
-                        { type: 'audio', icon: <Mic style={{ width: 14, height: 14 }} />, label: 'Audio' },
-                        { type: 'table', icon: <Table style={{ width: 14, height: 14 }} />, label: 'Table' },
-                        { type: 'columns', icon: <Layers style={{ width: 14, height: 14 }} />, label: 'Columns' },
-                        { type: 'tabs', icon: <Layers style={{ width: 14, height: 14 }} />, label: 'Tabs' },
-                        { type: 'accordion', icon: <ChevronDown style={{ width: 14, height: 14 }} />, label: 'Accordion' },
-                        { type: 'scenario', icon: <BookOpen style={{ width: 14, height: 14 }} />, label: 'Scenario' },
-                      ].map(({ type, icon, label }) => (
-                        <button
-                          key={type}
-                          onClick={() => addBlock(type)}
-                          className="cf-sidebar-btn"
-                          style={{ flexDirection: 'column', gap: '5px', padding: '9px 4px', fontSize: '0.69rem', justifyContent: 'center', alignItems: 'center', textAlign: 'center', lineHeight: 1.2 }}
-                        >
-                          {icon}
-                          {label}
-                        </button>
-                      ))}
+                    <span className="cf-sidebar-label">Content Blocks</span>
+
+                    {/* Simple Blocks collapsible group */}
+                    <div 
+                      onClick={() => setSimpleBlocksOpen(!simpleBlocksOpen)} 
+                      style={{ 
+                        display: 'flex', 
+                        alignItems: 'center', 
+                        justifyContent: 'space-between', 
+                        cursor: 'pointer', 
+                        padding: '6px 8px', 
+                        borderRadius: '6px', 
+                        background: '#fcf8f8', 
+                        marginBottom: '6px',
+                        userSelect: 'none',
+                        transition: 'background-color 0.15s ease'
+                      }}
+                      onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#fff1f2'}
+                      onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#fcf8f8'}
+                    >
+                      <span style={{ fontSize: '0.62rem', fontWeight: 700, color: '#736F6D', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Simple Blocks</span>
+                      {simpleBlocksOpen ? (
+                        <ChevronDown style={{ width: 11, height: 11, color: '#736F6D' }} />
+                      ) : (
+                        <ChevronRight style={{ width: 11, height: 11, color: '#736F6D' }} />
+                      )}
                     </div>
+                    {simpleBlocksOpen && (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', marginBottom: '12px' }}>
+                        {[
+                          { type: 'heading', icon: <Heading1 style={{ width: 14, height: 14 }} />, label: 'Heading' },
+                          { type: 'text', icon: <Type style={{ width: 14, height: 14 }} />, label: 'Text' },
+                          { type: 'image', icon: <ImageIcon style={{ width: 14, height: 14 }} />, label: 'Image' },
+                          { type: 'video', icon: <Video style={{ width: 14, height: 14 }} />, label: 'Video' },
+                          { type: 'audio', icon: <Mic style={{ width: 14, height: 14 }} />, label: 'Audio' },
+                          { type: 'quote', icon: <Quote style={{ width: 14, height: 14 }} />, label: 'Quote' },
+                          { type: 'columns', icon: <Layers style={{ width: 14, height: 14 }} />, label: 'Columns' },
+                          { type: 'table', icon: <Table style={{ width: 14, height: 14 }} />, label: 'Table' },
+                        ].map(({ type, icon, label }) => (
+                          <button
+                            key={type}
+                            onClick={() => addBlock(type)}
+                            className="cf-sidebar-btn"
+                            style={{ flexDirection: 'column', gap: '5px', padding: '9px 4px', fontSize: '0.69rem', justifyContent: 'center', alignItems: 'center', textAlign: 'center', lineHeight: 1.2 }}
+                          >
+                            {icon}
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Interactible Blocks collapsible group */}
+                    <div 
+                      onClick={() => setInteractiveBlocksOpen(!interactiveBlocksOpen)} 
+                      style={{ 
+                        display: 'flex', 
+                        alignItems: 'center', 
+                        justifyContent: 'space-between', 
+                        cursor: 'pointer', 
+                        padding: '6px 8px', 
+                        borderRadius: '6px', 
+                        background: '#fcf8f8', 
+                        marginBottom: '6px',
+                        userSelect: 'none',
+                        transition: 'background-color 0.15s ease',
+                        marginTop: '8px'
+                      }}
+                      onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#fff1f2'}
+                      onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#fcf8f8'}
+                    >
+                      <span style={{ fontSize: '0.62rem', fontWeight: 700, color: '#736F6D', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Interactive Blocks</span>
+                      {interactiveBlocksOpen ? (
+                        <ChevronDown style={{ width: 11, height: 11, color: '#736F6D' }} />
+                      ) : (
+                        <ChevronRight style={{ width: 11, height: 11, color: '#736F6D' }} />
+                      )}
+                    </div>
+                    {interactiveBlocksOpen && (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', marginBottom: '12px' }}>
+                        {[
+                          { type: 'button', icon: <MousePointerClick style={{ width: 14, height: 14 }} />, label: 'Button' },
+                          { type: 'flashcard', icon: <CreditCard style={{ width: 14, height: 14 }} />, label: 'Flashcard' },
+                          { type: 'interactive-video', icon: <Play style={{ width: 14, height: 14 }} />, label: 'Int. Video' },
+                          { type: 'storyline-video', icon: <Play style={{ width: 14, height: 14, color: '#e11d48' }} />, label: 'Storyline Video' },
+                          { type: 'image-hotspot', icon: <MousePointerClick style={{ width: 14, height: 14 }} />, label: 'Image Hotspot' },
+                          { type: '360-image-hotspot', icon: <Globe style={{ width: 14, height: 14 }} />, label: '360° Hotspot' },
+                          { type: 'process', icon: <Layers style={{ width: 14, height: 14 }} />, label: 'Process' },
+                          { type: 'accordion', icon: <ChevronDown style={{ width: 14, height: 14 }} />, label: 'Accordion' },
+                          { type: 'tabs', icon: <Layers style={{ width: 14, height: 14 }} />, label: 'Tabs' },
+                          { type: 'scenario', icon: <BookOpen style={{ width: 14, height: 14 }} />, label: 'Scenario' },
+                          { type: 'image-stack', icon: <Layers style={{ width: 14, height: 14 }} />, label: 'Img Stack' },
+                        ].map(({ type, icon, label }) => (
+                          <button
+                            key={type}
+                            onClick={() => addBlock(type)}
+                            className="cf-sidebar-btn"
+                            style={{ flexDirection: 'column', gap: '5px', padding: '9px 4px', fontSize: '0.69rem', justifyContent: 'center', alignItems: 'center', textAlign: 'center', lineHeight: 1.2 }}
+                          >
+                            {icon}
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Quiz & Assessments collapsible group */}
+                    <div 
+                      onClick={() => setQuizSectionOpen(!quizSectionOpen)} 
+                      style={{ 
+                        display: 'flex', 
+                        alignItems: 'center', 
+                        justifyContent: 'space-between', 
+                        cursor: 'pointer', 
+                        padding: '6px 8px', 
+                        borderRadius: '6px', 
+                        background: '#fcf8f8', 
+                        marginBottom: '6px',
+                        userSelect: 'none',
+                        transition: 'background-color 0.15s ease',
+                        marginTop: '8px'
+                      }}
+                      onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#fff1f2'}
+                      onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#fcf8f8'}
+                    >
+                      <span style={{ fontSize: '0.62rem', fontWeight: 700, color: '#736F6D', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Quiz & Assessments</span>
+                      {quizSectionOpen ? (
+                        <ChevronDown style={{ width: 11, height: 11, color: '#736F6D' }} />
+                      ) : (
+                        <ChevronRight style={{ width: 11, height: 11, color: '#736F6D' }} />
+                      )}
+                    </div>
+                    {quizSectionOpen && (
+                      <>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', marginBottom: '8px' }}>
+                          {[
+                            { type: 'quiz', icon: <ListChecks style={{ width: 14, height: 14 }} />, label: 'MCQ' },
+                            { type: 'true_false', icon: <ToggleLeft style={{ width: 14, height: 14 }} />, label: 'True / False' },
+                            { type: 'fill_blanks', icon: <PenLine style={{ width: 14, height: 14 }} />, label: 'Fill Blank' },
+                            { type: 'multi_select', icon: <ListChecks style={{ width: 14, height: 14 }} />, label: 'Multi-Select' },
+                            { type: 'matching', icon: <Layers style={{ width: 14, height: 14 }} />, label: 'Matching' },
+                            { type: 'game_quiz', icon: <Gamepad2 style={{ width: 14, height: 14 }} />, label: '2D Platformer' },
+                          ].map(({ type, icon, label }) => (
+                            <button
+                              key={type}
+                              onClick={() => type === 'game_quiz' ? handleAddGameQuiz() : addBlock(type)}
+                              className="cf-sidebar-btn"
+                              style={{ flexDirection: 'column', gap: '5px', padding: '9px 4px', fontSize: '0.69rem', justifyContent: 'center', alignItems: 'center', textAlign: 'center', lineHeight: 1.2 }}
+                            >
+                              {icon}
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Passing Score Block */}
+                        <div style={{ background: '#FFFDD0', borderRadius: 6, border: '1px solid #E8DDCD', overflow: 'hidden', marginBottom: '12px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 8px 4px', borderBottom: '1px solid #E8DDCD' }}>
+                            <ShieldCheck style={{ width: 11, height: 11, color: '#E36E2C', flexShrink: 0 }} />
+                            <span style={{ fontSize: '0.65rem', fontWeight: 700, color: '#E36E2C', letterSpacing: '0.08em', textTransform: 'uppercase' }}>Passing Score</span>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 8px' }}>
+                            <input
+                              type="number" min="0" max="100"
+                              value={passingScore}
+                              onChange={(e) => setPassingScore(parseInt(e.target.value) || 0)}
+                              style={{ width: 50, textAlign: 'center', fontSize: '1rem', fontWeight: 700, padding: '2px 4px', borderRadius: 4, border: '1px solid #E8DDCD', background: '#fff', color: '#1a0a0a', outline: 'none', fontFamily: 'Roboto, sans-serif', cursor: 'text' }}
+                            />
+                            <span style={{ fontSize: '0.75rem', color: '#736F6D', fontWeight: 600 }}>% to pass</span>
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
+
+                {/* ── Independent Import Buttons (directly underneath collapsible menus) ── */}
+                <span className="cf-sidebar-label" style={{ marginTop: '16px', marginBottom: '6px' }}>Upload</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: 0 }}>
+                  <label className="cf-sidebar-import-btn" style={{ marginTop: 0 }}>
+                    <FileUp className="cf-sidebar-icon" />
+                    {isUploading ? 'Uploading…' : 'PowerPoint (.pptx)'}
+                    <input type="file" accept=".pptx" style={{ display: 'none' }} onChange={(e) => handleFileUpload(e, 'pptx')} />
+                  </label>
+                  <label className="cf-sidebar-import-btn" style={{ marginTop: 0 }}>
+                    <FileText className="cf-sidebar-icon" />
+                    {isUploading ? 'Uploading…' : 'PDF File (.pdf)'}
+                    <input type="file" accept=".pdf" style={{ display: 'none' }} onChange={(e) => handleFileUpload(e, 'pdf')} />
+                  </label>
+                  <label className="cf-sidebar-import-btn" style={{ marginTop: 0 }}>
+                    <Upload className="cf-sidebar-icon" />
+                    {isImporting ? 'Importing SCORM…' : 'SCORM Package (.zip)'}
+                    <input type="file" accept=".zip" style={{ display: 'none' }} onChange={handleScormImport} disabled={isImporting} />
+                  </label>
+                  {importWarnings.length > 0 && (
+                    <div style={{ marginTop: '8px', padding: '8px', background: '#fff8e1', borderRadius: 6, border: '1px solid #ffe082', fontSize: '0.68rem', color: '#8d6e00', lineHeight: 1.4 }}>
+                      <strong>Import Notes:</strong>
+                      <ul style={{ margin: '4px 0 0', paddingLeft: '14px' }}>
+                        {importWarnings.map((w, i) => <li key={i}>{w}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
               </div>
             )}
 
-            {/* ── Assess Tab ── */}
-            {/* ── Assess Tab ── */}
-            {sidebarTab === 'assess' && (
-              <div className="cf-sidebar-section" style={{ opacity: activeSlideId ? 1 : 0.5, pointerEvents: activeSlideId ? 'auto' : 'none' }}>
-                {activeSlide?.type === 'canvas' ? (
-                  <div style={{ padding: '20px 10px', textAlign: 'center', background: '#fff5f5', borderRadius: 8, border: '1px solid #f0d8d8', margin: '10px 0' }}>
-                    <ShieldCheck style={{ width: 28, height: 28, color: '#8b1a1a', margin: '0 auto 10px' }} />
-                    <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#8b1a1a', marginBottom: 4 }}>Slide Assessments</div>
-                    <div style={{ fontSize: '0.72rem', color: '#8b6060', lineHeight: 1.4 }}>
-                      Quizzes are not supported directly inside free-flowing canvas slides. If you need a quiz, please add a standard slide.
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    {!activeSlideId && (
-                      <div style={{ fontSize: '0.72rem', color: '#c4a0a0', textAlign: 'center', marginBottom: '10px' }}>
-                        Select a slide to add assessments.
-                      </div>
-                    )}
-                    <span className="cf-sidebar-label">Assessments</span>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' }}>
-                      {[
-                        { type: 'quiz', icon: <ListChecks style={{ width: 14, height: 14 }} />, label: 'MCQ' },
-                        { type: 'true_false', icon: <ToggleLeft style={{ width: 14, height: 14 }} />, label: 'True / False' },
-                        { type: 'fill_blanks', icon: <PenLine style={{ width: 14, height: 14 }} />, label: 'Fill Blank' },
-                        { type: 'multi_select', icon: <ListChecks style={{ width: 14, height: 14 }} />, label: 'Multi-Select' },
-                        { type: 'matching', icon: <Layers style={{ width: 14, height: 14 }} />, label: 'Matching' },
-                      ].map(({ type, icon, label }) => (
-                        <button
-                          key={type}
-                          onClick={() => addBlock(type)}
-                          className="cf-sidebar-btn"
-                          style={{ flexDirection: 'column', gap: '5px', padding: '9px 4px', fontSize: '0.69rem', justifyContent: 'center', alignItems: 'center', textAlign: 'center', lineHeight: 1.2 }}
-                        >
-                          {icon}
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                    <div style={{ marginTop: '16px', background: '#fff5f5', borderRadius: 6, border: '1px solid #f0d8d8', overflow: 'hidden' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 10px 6px', borderBottom: '1px solid #f0d8d8' }}>
-                        <ShieldCheck style={{ width: 12, height: 12, color: '#8b1a1a', flexShrink: 0 }} />
-                        <span style={{ fontSize: '0.67rem', fontWeight: 700, color: '#8b1a1a', letterSpacing: '0.09em', textTransform: 'uppercase' }}>Passing Score</span>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px' }}>
-                        <input
-                          type="number" min="0" max="100"
-                          value={passingScore}
-                          onChange={(e) => setPassingScore(parseInt(e.target.value) || 0)}
-                          style={{ width: 58, textAlign: 'center', fontSize: '1.1rem', fontWeight: 700, padding: '4px 6px', borderRadius: 4, border: '1px solid #e8c8c8', background: '#fff', color: '#1a0a0a', outline: 'none', fontFamily: 'Roboto, sans-serif', cursor: 'text' }}
-                        />
-                        <span style={{ fontSize: '0.8rem', color: '#8b6060', fontWeight: 600 }}>% to pass</span>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
+
 
             {/* ── Slide Tab ── */}
             {sidebarTab === 'slide' && (
-              activeSlideId ? (
+              activeSlideId && activeSlide ? (
                 <div className="cf-sidebar-section">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '16px' }}>
+                    <button
+                      type="button"
+                      onClick={() => duplicateSlide(activeSlideId)}
+                      className="cf-sidebar-import-btn"
+                      style={{ marginTop: 0 }}
+                    >
+                      <Copy className="cf-sidebar-icon" />
+                      Duplicate Slide
+                    </button>
+                    <button
+                      type="button"
+                      onClick={addSlide}
+                      className="cf-sidebar-import-btn"
+                      style={{ marginTop: 0 }}
+                    >
+                      <Plus className="cf-sidebar-icon" />
+                      Add Slide
+                    </button>
+                    <button
+                      type="button"
+                      onClick={addCanvasSlide}
+                      className="cf-sidebar-import-btn"
+                      style={{ marginTop: 0 }}
+                    >
+                      <Plus className="cf-sidebar-icon" />
+                      Add Canvas
+                    </button>
+                  </div>
+                  <div className="cf-sidebar-divider" style={{ margin: '12px 0 16px 0' }} />
+
                   {activeSlide.type === 'canvas' ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                      <div style={{ padding: '20px 10px', textAlign: 'center', background: '#fff5f5', borderRadius: 8, border: '1px solid #f0d8d8' }}>
-                        <Square style={{ width: 28, height: 28, color: '#8b1a1a', margin: '0 auto 10px' }} />
-                        <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#8b1a1a', marginBottom: 4 }}>Canvas Slide Background</div>
-                        <div style={{ fontSize: '0.72rem', color: '#8b6060', lineHeight: 1.4 }}>
+                      <div style={{ padding: '20px 10px', textAlign: 'center', background: '#FFFDD0', borderRadius: 8, border: '1px solid #E8DDCD' }}>
+                        <Square style={{ width: 28, height: 28, color: '#E36E2C', margin: '0 auto 10px' }} />
+                        <div style={{ fontSize: '0.8rem', fontWeight: 600, color: '#E36E2C', marginBottom: 4 }}>Canvas Slide Background</div>
+                        <div style={{ fontSize: '0.72rem', color: '#736F6D', lineHeight: 1.4 }}>
                           The background color for this canvas slide can be configured using the color picker under the Content tab of the sidebar.
                         </div>
                       </div>
                       <div className="cf-sidebar-divider" />
                       <div style={{ marginTop: '12px' }}>
-                        <span className="cf-sidebar-label" style={{ fontSize: '11px', color: '#8b6060', marginTop: 0 }}>Background Audio</span>
+                        <span className="cf-sidebar-label" style={{ fontSize: '11px', color: '#736F6D', marginTop: 0 }}>Background Audio</span>
                         {activeSlide?.bgAudio ? (
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff5f5', padding: '6px', borderRadius: '4px', border: '1px solid #EAD0D0', marginTop: '4px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#FFFDD0', padding: '6px', borderRadius: '4px', border: '1px solid #E8DDCD', marginTop: '4px' }}>
                             <div style={{ fontSize: '11px', color: '#1a0a0a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '140px' }}>
                               🎵 {activeSlide.bgAudio.name}
                             </div>
@@ -2194,7 +2547,7 @@ function App() {
                           </div>
                         ) : (
                           <label className="cf-sidebar-file-label" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginTop: '4px' }}>
-                            <Mic style={{ width: 15, height: 15, color: '#8B6060', marginRight: '6px' }} />
+                            <Mic style={{ width: 15, height: 15, color: '#736F6D', marginRight: '6px' }} />
                             Upload Audio
                             <input type="file" accept="audio/*" style={{ display: 'none' }} onChange={handleBgAudioUpload} />
                           </label>
@@ -2220,11 +2573,11 @@ function App() {
                             type="color"
                             value={activeSlide?.background?.value || '#ffffff'}
                             onChange={(e) => setSlides(prev => prev.map(s => s.id === activeSlideId ? { ...s, background: { type: 'color', value: e.target.value } } : s))}
-                            style={{ width: '100%', height: '36px', cursor: 'pointer', border: '1px solid #EAD0D0', borderRadius: '4px', padding: '2px', background: 'white' }}
+                            style={{ width: '100%', height: '36px', cursor: 'pointer', border: '1px solid #E8DDCD', borderRadius: '4px', padding: '2px', background: 'white' }}
                           />
                         ) : (
                           <label className="cf-sidebar-file-label" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-                            <ImageIcon style={{ width: 15, height: 15, color: '#8B6060', marginRight: '6px' }} />
+                            <ImageIcon style={{ width: 15, height: 15, color: '#736F6D', marginRight: '6px' }} />
                             Upload Image
                             <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleBgUpload} />
                           </label>
@@ -2235,9 +2588,9 @@ function App() {
                       </div>
                       <div className="cf-sidebar-divider" />
                       <div style={{ marginTop: '12px' }}>
-                        <span className="cf-sidebar-label" style={{ fontSize: '11px', color: '#8b6060' }}>Background Audio</span>
+                        <span className="cf-sidebar-label" style={{ fontSize: '11px', color: '#736F6D' }}>Background Audio</span>
                         {activeSlide?.bgAudio ? (
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#fff5f5', padding: '6px', borderRadius: '4px', border: '1px solid #EAD0D0', marginTop: '4px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#FFFDD0', padding: '6px', borderRadius: '4px', border: '1px solid #E8DDCD', marginTop: '4px' }}>
                             <div style={{ fontSize: '11px', color: '#1a0a0a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '140px' }}>
                               🎵 {activeSlide.bgAudio.name}
                             </div>
@@ -2247,7 +2600,7 @@ function App() {
                           </div>
                         ) : (
                           <label className="cf-sidebar-file-label" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginTop: '4px' }}>
-                            <Mic style={{ width: 15, height: 15, color: '#8B6060', marginRight: '6px' }} />
+                            <Mic style={{ width: 15, height: 15, color: '#736F6D', marginRight: '6px' }} />
                             Upload Audio
                             <input type="file" accept="audio/*" style={{ display: 'none' }} onChange={handleBgAudioUpload} />
                           </label>
@@ -2258,72 +2611,97 @@ function App() {
 
                   <div className="cf-sidebar-divider" style={{ margin: '12px 0' }} />
                   <div style={{ marginTop: '12px' }}>
-                    <span className="cf-sidebar-label" style={{ fontSize: '11px', color: '#8b6060', marginTop: 0, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Settings</span>
+                    <span className="cf-sidebar-label" style={{ fontSize: '11px', color: '#736F6D', marginTop: 0, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Settings</span>
                     <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', fontSize: '0.72rem', color: '#1a0a0a', marginTop: '8px', lineHeight: 1.4 }}>
                       <input
                         type="checkbox"
                         checked={!!activeSlide.locked}
                         onChange={e => setSlides(prev => prev.map(s => s.id === activeSlideId ? { ...s, locked: e.target.checked } : s))}
-                        style={{ accentColor: '#8b1a1a', marginTop: '2px', cursor: 'pointer' }}
+                        style={{ accentColor: '#E36E2C', marginTop: '2px', cursor: 'pointer' }}
                       />
                       <div>
                         <div style={{ fontWeight: 600 }}>Lock Slide</div>
-                        <div style={{ color: '#8b6060', fontSize: '0.65rem', marginTop: '2px' }}>Requires completing all previous slides and quizzes to unlock.</div>
+                        <div style={{ color: '#736F6D', fontSize: '0.65rem', marginTop: '2px' }}>Requires completing all previous slides and quizzes to unlock.</div>
                       </div>
                     </label>
                   </div>
                 </div>
               ) : (
                 <div style={{ padding: '2.5rem 1rem', textAlign: 'center' }}>
-                  <Layers style={{ width: 28, height: 28, color: '#ead0d0', margin: '0 auto 10px' }} />
+                  <Layers style={{ width: 28, height: 28, color: '#E8DDCD', margin: '0 auto 10px' }} />
                   <div style={{ fontSize: '0.78rem', color: '#c4a0a0', lineHeight: 1.5 }}>Select a slide to edit its background and audio.</div>
                 </div>
               )
             )}
 
-            {/* ── Import Tab ── */}
-            {sidebarTab === 'import' && (
-              <div className="cf-sidebar-section">
-                <span className="cf-sidebar-label">Import Slides From</span>
-                <label className="cf-sidebar-import-btn">
-                  <FileUp className="cf-sidebar-icon" />
-                  {isUploading ? 'Uploading…' : 'PowerPoint (.pptx)'}
-                  <input type="file" accept=".pptx" style={{ display: 'none' }} onChange={(e) => handleFileUpload(e, 'pptx')} />
-                </label>
-                <label className="cf-sidebar-import-btn">
-                  <FileText className="cf-sidebar-icon" />
-                  {isUploading ? 'Uploading…' : 'PDF File (.pdf)'}
-                  <input type="file" accept=".pdf" style={{ display: 'none' }} onChange={(e) => handleFileUpload(e, 'pdf')} />
-                </label>
-                <div style={{ marginTop: '12px', padding: '10px', background: '#fff5f5', borderRadius: 6, border: '1px solid #f0d8d8', fontSize: '0.72rem', color: '#8b6060', lineHeight: 1.5 }}>
-                  Imported slides will be appended to the end of your current course.
-                </div>
-              </div>
-            )}
 
-            {/* ── Block count hint (always visible when slide selected) ── */}
-            {activeSlideId && (
-              <div style={{ marginTop: 'auto', padding: '10px 0 0' }}>
-                <div style={{ padding: '0.65rem 0.75rem', background: '#FFF5F5', borderRadius: 6, border: '1px solid #F0D8D8', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <div>
-                    <div style={{ fontSize: '0.6875rem', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#8B1A1A' }}>
-                      {activeSlide.type === 'canvas' 
-                        ? `${activeSlide.items?.length || 0} Canvas Item${(activeSlide.items?.length || 0) !== 1 ? 's' : ''}` 
-                        : `${activeSlide.elements?.length || 0} Block${(activeSlide.elements?.length || 0) !== 1 ? 's' : ''}`}
-                    </div>
-                    <div style={{ fontSize: '0.7rem', color: '#B08080', marginTop: '2px' }}>
-                      {activeSlide.type === 'canvas' ? 'Canvas elements count' : 'Drag to reorder'}
-                    </div>
-                  </div>
-                  <GripVertical style={{ width: 14, height: 14, color: '#e0b8b8' }} />
-                </div>
+
+
+            </aside>
+            <button
+              type="button"
+              onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+              className="cf-sidebar-collapse-handle"
+              style={{
+                right: isSidebarCollapsed ? '-28px' : '-27px'
+              }}
+              onMouseEnter={() => setIsHandleHovered(true)}
+              onMouseLeave={() => setIsHandleHovered(false)}
+              title={isSidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+            >
+              {/* SVG Bellcurve shape background */}
+              <svg
+                width="28"
+                height="80"
+                viewBox="0 0 28 80"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: '100%',
+                  pointerEvents: 'none',
+                }}
+              >
+                {/* Filled shape */}
+                <path
+                  d="M 0,0 C 0,15 28,15 28,40 C 28,65 0,65 0,80 Z"
+                  fill={isHandleHovered ? '#fff1f2' : '#ffffff'}
+                  style={{ transition: 'fill 0.3s ease' }}
+                />
+                {/* Stroked outer curve */}
+                <path
+                  d="M 0,0 C 0,15 28,15 28,40 C 28,65 0,65 0,80"
+                  fill="none"
+                  stroke={isHandleHovered ? '#fca5a5' : '#E8DDCD'}
+                  strokeWidth="1"
+                  style={{ transition: 'stroke 0.3s ease' }}
+                />
+                {/* Left border line when collapsed */}
+                {isSidebarCollapsed && (
+                  <path
+                    d="M 0,80 L 0,0"
+                    stroke={isHandleHovered ? '#fca5a5' : '#E8DDCD'}
+                    strokeWidth="1"
+                    style={{ transition: 'stroke 0.3s ease' }}
+                  />
+                )}
+              </svg>
+
+              {/* Icon Overlay */}
+              <div style={{ zIndex: 101, display: 'flex', alignItems: 'center', justifyContent: 'center', marginRight: '6px', color: isHandleHovered ? '#E36E2C' : '#736F6D', transition: 'color 0.2s' }}>
+                {isSidebarCollapsed ? (
+                  <ChevronRight style={{ width: 14, height: 14 }} />
+                ) : (
+                  <ChevronLeft style={{ width: 14, height: 14 }} />
+                )}
               </div>
-            )}
-          </aside>
+            </button>
+          </div>
 
           {/* Canvas */}
           <div className="cf-canvas-wrap">
-            {!activeSlideId ? (
+            {!activeSlideId || !activeSlide ? (
               // Overview View
               <div style={{ width: '100%', maxWidth: '1000px', margin: '0 auto' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
@@ -2332,10 +2710,10 @@ function App() {
                     <p style={{ margin: 0, color: '#6b3a3a', fontSize: '0.9375rem' }}>Select a slide to edit its content.</p>
                   </div>
                   <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <button onClick={addSlide} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#8b1a1a', color: 'white', border: 'none', padding: '0.75rem 1.5rem', borderRadius: '8px', cursor: 'pointer', fontFamily: 'Roboto', fontWeight: 600 }}>
+                    <button onClick={addSlide} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#E36E2C', color: 'white', border: 'none', padding: '0.75rem 1.5rem', borderRadius: '8px', cursor: 'pointer', fontFamily: 'Roboto', fontWeight: 600 }}>
                       <BookOpen style={{ width: 16, height: 16 }} /> Add Slide
                     </button>
-                    <button onClick={addCanvasSlide} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#ffffff', color: '#8b1a1a', border: '1px solid #ead0d0', padding: '0.75rem 1.5rem', borderRadius: '8px', cursor: 'pointer', fontFamily: 'Roboto', fontWeight: 600 }}>
+                    <button onClick={addCanvasSlide} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: '#ffffff', color: '#E36E2C', border: '1px solid #E8DDCD', padding: '0.75rem 1.5rem', borderRadius: '8px', cursor: 'pointer', fontFamily: 'Roboto', fontWeight: 600 }}>
                       <Square style={{ width: 16, height: 16 }} /> Add Canvas
                     </button>
                   </div>
@@ -2358,7 +2736,7 @@ function App() {
                         onDragEnd={handleSlideDragEnd}
                         style={{ background: slide.background?.type === 'color' ? slide.background.value : (slide.background?.type === 'image' ? `url("${slide.background.value}")` : 'white'), backgroundSize: 'cover', backgroundPosition: 'center', backgroundRepeat: 'no-repeat', border: '1px solid #e8d8d8', borderRadius: '12px', padding: '1.5rem', cursor: 'pointer', position: 'relative', boxShadow: '0 2px 8px rgba(139,26,26,0.03)', transition: 'transform 0.15s, border-color 0.15s', opacity: draggedSlideIdx === index ? 0.4 : 1 }}
                         onClick={() => setActiveSlideId(slide.id)}
-                        onMouseOver={(e) => e.currentTarget.style.borderColor = '#c0392b'}
+                        onMouseOver={(e) => e.currentTarget.style.borderColor = '#D85E1B'}
                         onMouseOut={(e) => e.currentTarget.style.borderColor = '#e8d8d8'}>
                         <div
                           style={{ position: 'absolute', top: 12, left: 12, cursor: 'grab', color: '#d4b0b0' }}
@@ -2370,24 +2748,24 @@ function App() {
                         <div style={{ position: 'absolute', top: 12, right: 12, display: 'flex', alignItems: 'center', gap: '0.25rem', zIndex: 2 }}>
                           <button style={{ background: 'transparent', color: '#c4a0a0', border: 'none', cursor: 'pointer', transition: 'color 0.15s' }}
                             onClick={(e) => { e.stopPropagation(); duplicateSlide(slide.id); }}
-                            onMouseOver={(e) => e.currentTarget.style.color = '#8b1a1a'}
+                            onMouseOver={(e) => e.currentTarget.style.color = '#E36E2C'}
                             onMouseOut={(e) => e.currentTarget.style.color = '#c4a0a0'}
                             title="Duplicate slide">
                             <Copy style={{ width: 15, height: 15 }} />
                           </button>
                           <button style={{ background: 'transparent', color: '#c4a0a0', border: 'none', cursor: 'pointer', transition: 'color 0.15s' }}
                             onClick={(e) => { e.stopPropagation(); deleteSlide(slide.id); }}
-                            onMouseOver={(e) => e.currentTarget.style.color = '#8b1a1a'}
+                            onMouseOver={(e) => e.currentTarget.style.color = '#E36E2C'}
                             onMouseOut={(e) => e.currentTarget.style.color = '#c4a0a0'}>
                             <Trash2 style={{ width: 16, height: 16 }} />
                           </button>
                         </div>
-                        <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#b08080', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                        <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#8E8986', letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                           Slide {index + 1}
-                          {slide.locked && <Lock style={{ width: 11, height: 11, color: '#8b1a1a' }} title="Locked slide" />}
+                          {slide.locked && <Lock style={{ width: 11, height: 11, color: '#E36E2C' }} title="Locked slide" />}
                         </div>
                         <h3 style={{ margin: '0 0 1rem 0', fontFamily: 'Roboto', fontSize: '1.25rem', color: '#1a0a0a', lineHeight: 1.3 }}>{slide.title || 'Untitled Slide'}</h3>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.8125rem', color: '#8b6060', background: '#fff5f5', padding: '0.25rem 0.5rem', borderRadius: 6, width: 'fit-content' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.8125rem', color: '#736F6D', background: '#FFFDD0', padding: '0.25rem 0.5rem', borderRadius: 6, width: 'fit-content' }}>
                           <ListChecks style={{ width: 12, height: 12 }} /> {slide.type === 'canvas' ? `${slide.items?.length || 0} Canvas Elements` : `${slide.elements?.length || 0} Blocks`}
                         </div>
                       </div>
@@ -2408,8 +2786,8 @@ function App() {
                 display: activeSlide?.type === 'canvas' ? 'flex' : 'block',
                 flexDirection: 'column',
               }}>
-                <div style={{ marginBottom: '2rem', paddingBottom: '1rem', borderBottom: '1px solid #f0e0e0', display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-                  <button onClick={() => setActiveSlideId(null)} style={{ background: '#fdf8f8', border: '1px solid #e8d8d8', borderRadius: 8, padding: '0.5rem', cursor: 'pointer', color: '#8b1a1a', display: 'flex', alignItems: 'center' }}>
+                <div style={{ marginBottom: '2rem', paddingBottom: '1rem', borderBottom: '1px solid #E8DDCD', display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                  <button onClick={() => setActiveSlideId(null)} style={{ background: '#fdf8f8', border: '1px solid #e8d8d8', borderRadius: 8, padding: '0.5rem', cursor: 'pointer', color: '#E36E2C', display: 'flex', alignItems: 'center' }}>
                     <ChevronRight style={{ width: 18, height: 18, transform: 'rotate(180deg)' }} />
                   </button>
                   <input
@@ -2420,74 +2798,12 @@ function App() {
                     style={{ fontSize: '1.75rem', flex: 1 }}
                   />
                   {activeSlide.locked && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', background: '#fff5f5', border: '1px solid #ead0d0', color: '#8b1a1a', borderRadius: '6px', padding: '4px 8px', fontSize: '0.72rem', fontWeight: 600 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', background: '#FFFDD0', border: '1px solid #E8DDCD', color: '#E36E2C', borderRadius: '6px', padding: '4px 8px', fontSize: '0.72rem', fontWeight: 600 }}>
                       <Lock style={{ width: 12, height: 12 }} />
                       Locked
                     </div>
                   )}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: 'auto' }}>
-                    <button
-                      type="button"
-                      onClick={() => duplicateSlide(activeSlideId)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.4rem',
-                        background: '#fff',
-                        border: '1px solid #e8d8d8',
-                        borderRadius: 8,
-                        padding: '0.55rem 0.9rem',
-                        cursor: 'pointer',
-                        color: '#8b1a1a',
-                        fontFamily: 'Roboto',
-                        fontWeight: 600,
-                      }}
-                    >
-                      <Copy style={{ width: 15, height: 15 }} />
-                      Duplicate
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertSlideNextTo(activeSlideId)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.4rem',
-                        background: '#fff',
-                        border: '1px solid #e8d8d8',
-                        borderRadius: 8,
-                        padding: '0.55rem 0.9rem',
-                        cursor: 'pointer',
-                        color: '#8b1a1a',
-                        fontFamily: 'Roboto',
-                        fontWeight: 600,
-                      }}
-                      title="Add a new slide after this slide"
-                    >
-                      <Plus style={{ width: 15, height: 15 }} />
-                      Add Slide
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertCanvasSlideNextTo(activeSlideId)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.4rem',
-                        background: '#fff',
-                        border: '1px solid #e8d8d8',
-                        borderRadius: 8,
-                        padding: '0.55rem 0.9rem',
-                        cursor: 'pointer',
-                        color: '#8b1a1a',
-                        fontFamily: 'Roboto',
-                        fontWeight: 600,
-                      }}
-                      title="Add a new canvas slide after this slide"
-                    >
-                      <Square style={{ width: 15, height: 15 }} />
-                      Add Canvas
-                    </button>
                     <button
                       type="button"
                       onClick={() => goToAdjacentSlide(-1)}
@@ -2496,12 +2812,12 @@ function App() {
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.4rem',
-                        background: activeSlideIndex <= 0 ? '#f5f0ee' : '#fff',
+                        background: activeSlideIndex <= 0 ? '#FDF8F5' : '#fff',
                         border: '1px solid #e8d8d8',
                         borderRadius: 8,
                         padding: '0.55rem 0.9rem',
                         cursor: activeSlideIndex <= 0 ? 'not-allowed' : 'pointer',
-                        color: activeSlideIndex <= 0 ? '#c4a0a0' : '#8b1a1a',
+                        color: activeSlideIndex <= 0 ? '#c4a0a0' : '#E36E2C',
                         fontFamily: 'Roboto',
                         fontWeight: 600,
                       }}
@@ -2517,7 +2833,7 @@ function App() {
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.4rem',
-                        background: activeSlideIndex >= slides.length - 1 ? '#f5f0ee' : '#8b1a1a',
+                        background: activeSlideIndex >= slides.length - 1 ? '#FDF8F5' : '#E36E2C',
                         border: '1px solid #e8d8d8',
                         borderRadius: 8,
                         padding: '0.55rem 0.9rem',
@@ -2576,7 +2892,7 @@ function App() {
                       wrapperStyle.borderRadius = `${fmt.borderRadius}px`;
                     }
                     if (fmt.borderWidth && fmt.borderWidth > 0) {
-                      wrapperStyle.border = `${fmt.borderWidth}px solid ${fmt.borderColor || '#e8c8c8'}`;
+                      wrapperStyle.border = `${fmt.borderWidth}px solid ${fmt.borderColor || '#E8DDCD'}`;
                     }
                     if (fmt.minHeight && fmt.minHeight > 0) {
                       wrapperStyle.minHeight = `${fmt.minHeight}px`;
@@ -2706,16 +3022,16 @@ function App() {
                                     </div>
                                   </div>
                                   {/* Image background */}
-                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', paddingTop: 4, borderTop: '1px dashed #f0d8d8' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', paddingTop: 4, borderTop: '1px dashed #E8DDCD' }}>
                                     <label className="cf-format-label">BG Image</label>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                       {fmt.bgImage ? (
                                         <>
-                                          <div style={{ width: 28, height: 28, borderRadius: 4, backgroundImage: `url('${fmt.bgImage}')`, backgroundSize: 'cover', border: '1px solid #ead0d0', flexShrink: 0 }} />
+                                          <div style={{ width: 28, height: 28, borderRadius: 4, backgroundImage: `url('${fmt.bgImage}')`, backgroundSize: 'cover', border: '1px solid #E8DDCD', flexShrink: 0 }} />
                                           <select
                                             value={fmt.bgImageSize || 'cover'}
                                             onChange={(e) => updateBlock(block.id, { blockFormat: { ...fmt, bgImageSize: e.target.value } })}
-                                            style={{ fontSize: '0.65rem', border: '1px solid #ead0d0', borderRadius: 4, padding: '2px 4px', color: '#8b6060', background: '#fff' }}
+                                            style={{ fontSize: '0.65rem', border: '1px solid #E8DDCD', borderRadius: 4, padding: '2px 4px', color: '#736F6D', background: '#fff' }}
                                           >
                                             <option value="cover">Cover</option>
                                             <option value="contain">Contain</option>
@@ -2789,7 +3105,7 @@ function App() {
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                     <input
                                       type="color"
-                                      value={fmt.borderColor || '#e8c8c8'}
+                                      value={fmt.borderColor || '#E8DDCD'}
                                       onChange={(e) => updateBlock(block.id, { blockFormat: { ...fmt, borderColor: e.target.value, borderWidth: fmt.borderWidth || 1 } })}
                                       className="cf-format-color-input"
                                       title="Border colour"
@@ -2969,4 +3285,13 @@ function App() {
   );
 }
 
-export default App;
+function RoutedApp() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/*" element={<ProtectedRoute><App /></ProtectedRoute>} />
+    </Routes>
+  );
+}
+
+export default RoutedApp;

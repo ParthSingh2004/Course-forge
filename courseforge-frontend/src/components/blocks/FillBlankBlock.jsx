@@ -19,8 +19,38 @@ export default function FillBlankBlock({ block, onUpdate }) {
     const answers = normalizeFillBlankAnswers(block.question, block.answers, block.answer);
 
     const updateFillBlankQuestion = (question) => {
-        const nextAnswers = normalizeFillBlankAnswers(question, block.answers, block.answer);
-        onUpdate(block.id, { question, answers: nextAnswers, answer: nextAnswers[0] || '' });
+        const bracketRegex = /\[([^\]]+)\]/g;
+        let extractedAnswers = [];
+        let newQuestion = question;
+        let match;
+        
+        while ((match = bracketRegex.exec(question)) !== null) {
+            extractedAnswers.push(match[1]);
+        }
+        
+        let nextAnswers = [...(block.answers || [])];
+        
+        if (extractedAnswers.length > 0) {
+            newQuestion = question.replace(bracketRegex, '____');
+            
+            // Try to fill empty slots first, then append
+            extractedAnswers.forEach(ans => {
+                let filled = false;
+                for (let i = 0; i < nextAnswers.length; i++) {
+                    if (!nextAnswers[i]) {
+                        nextAnswers[i] = ans;
+                        filled = true;
+                        break;
+                    }
+                }
+                if (!filled) {
+                    nextAnswers.push(ans);
+                }
+            });
+        }
+        
+        nextAnswers = normalizeFillBlankAnswers(newQuestion, nextAnswers, block.answer);
+        onUpdate(block.id, { question: newQuestion, answers: nextAnswers, answer: nextAnswers[0] || '' });
     };
 
     const updateFillBlankAnswer = (index, value) => {
@@ -86,7 +116,7 @@ export default function FillBlankBlock({ block, onUpdate }) {
             />
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginTop: '0.75rem' }}>
                 <p className="cf-fitb-hint" style={{ marginBottom: 0 }}>
-                    Add one answer for each blank you want the learner to complete.
+                    Type <code style={{background: '#f1f1f1', padding: '2px 4px', borderRadius: 3, color: '#8b1a1a', fontSize: '0.75rem'}}>[answer]</code> in the question to auto-create a blank, or add one below.
                 </p>
                 <button
                     type="button"

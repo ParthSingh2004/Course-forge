@@ -2076,31 +2076,35 @@ class CourseForgeRuntime {
         const renderTabContent = () => {
           wrapper.innerHTML = "";
           
+          // Container Card (White Mode)
+          const tabsCard = document.createElement("div");
+          tabsCard.style.cssText = "background:white;border-radius:12px;border:1px solid #EAD0D0;padding:1.5rem 3.5rem;box-shadow:0 4px 12px rgba(139,26,26,0.05);position:relative;display:flex;flex-direction:column;";
+
           // Tab bar
           const tabBar = document.createElement("div");
-          tabBar.style.cssText = "display:flex;gap:0.5rem;border-bottom:1px solid #2d2d34;margin-bottom:1rem;overflow-x:auto;padding-bottom:0.5rem;";
+          tabBar.style.cssText = "display:flex;gap:0.5rem;border-bottom:1px solid #EAD0D0;margin-bottom:1rem;overflow-x:auto;padding-bottom:0.5rem;";
           
           tabs.forEach((tab, i) => {
             const btn = document.createElement("button");
             btn.textContent = tab.title || `Tab ${i + 1}`;
-            btn.style.cssText = `padding:0.5rem 1rem;cursor:pointer;font-weight:${i === currentTab ? 600 : 400};color:${i === currentTab ? '#ef4444' : '#a1a1aa'};border:none;background:transparent;border-bottom:${i === currentTab ? '2px solid #ef4444' : '2px solid transparent'};white-space:nowrap;font-family:inherit;font-size:1rem;`;
+            btn.style.cssText = `padding:0.5rem 1rem;cursor:pointer;font-weight:${i === currentTab ? 600 : 400};color:${i === currentTab ? '#8B1A1A' : '#666666'};border:none;background:transparent;border-bottom:${i === currentTab ? '2px solid #8B1A1A' : '2px solid transparent'};white-space:nowrap;font-family:inherit;font-size:1rem;`;
             btn.onclick = () => {
               currentTab = i;
               renderTabContent();
             };
             tabBar.appendChild(btn);
           });
-          wrapper.appendChild(tabBar);
+          tabsCard.appendChild(tabBar);
 
           // Content area
           const contentArea = document.createElement("div");
-          contentArea.style.cssText = "background:#202026;border-radius:8px;padding:1.5rem;border:1px solid #2d2d34;";
+          contentArea.style.cssText = "background:#FDF8F8;border-radius:8px;padding:1.5rem;border:1px solid #F0E0E0;";
 
           const activeTab = tabs[currentTab];
           
           const titleEl = document.createElement("h3");
-          titleEl.style.cssText = "margin:0 0 1rem 0;color:#fafafa;font-size:1.25rem;";
-          titleEl.textContent = activeTab.title;
+          titleEl.style.cssText = "margin:0 0 1rem 0;color:#1A0A0A;font-size:1.25rem;";
+          titleEl.textContent = activeTab.title || "";
           contentArea.appendChild(titleEl);
 
           const innerFlex = document.createElement("div");
@@ -2118,49 +2122,50 @@ class CourseForgeRuntime {
 
           if (activeTab.content) {
             const textEl = document.createElement("div");
-            textEl.style.cssText = "line-height:1.6;color:#e4e4e7;";
+            textEl.style.cssText = "line-height:1.6;color:#333333;";
             textEl.innerHTML = activeTab.content;
             innerFlex.appendChild(textEl);
           }
 
           contentArea.appendChild(innerFlex);
-          wrapper.appendChild(contentArea);
+          tabsCard.appendChild(contentArea);
 
-          // Prev/Next Nav
-          const navArea = document.createElement("div");
-          navArea.style.cssText = "display:flex;justify-content:space-between;margin-top:1rem;align-items:center;";
-
+          // Prev/Next Nav (Integrated circular buttons)
           const prevBtn = document.createElement("button");
-          prevBtn.textContent = "← Prev";
+          prevBtn.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><polyline points="15 18 9 12 15 6"></polyline></svg>`;
           prevBtn.disabled = currentTab === 0;
-          prevBtn.style.cssText = `padding:0.5rem 1rem;border-radius:4px;border:1px solid #2d2d34;background:${currentTab === 0 ? '#18181b' : '#202026'};color:${currentTab === 0 ? '#4b5563' : '#ef4444'};cursor:${currentTab === 0 ? 'not-allowed' : 'pointer'};font-family:inherit;font-size:0.875rem;`;
-          prevBtn.onclick = () => {
-            if (currentTab > 0) {
+          prevBtn.style.cssText = `position:absolute;left:1rem;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:50%;border:none;background:${currentTab === 0 ? '#F5F0EE' : '#8B1A1A'};color:${currentTab === 0 ? '#C4A0A0' : 'white'};cursor:${currentTab === 0 ? 'not-allowed' : 'pointer'};display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.1);z-index:10;transition:background 0.2s;`;
+          if (currentTab > 0) {
+            prevBtn.onmouseover = () => { prevBtn.style.background = "#a31e1e"; };
+            prevBtn.onmouseout = () => { prevBtn.style.background = "#8B1A1A"; };
+            prevBtn.onclick = () => {
               currentTab--;
               renderTabContent();
-            }
-          };
-
-          const slideCount = document.createElement("div");
-          slideCount.style.cssText = "font-size:0.875rem;color:#a1a1aa;";
-          slideCount.textContent = `Slide ${currentTab + 1} of ${tabs.length}`;
+            };
+          }
 
           const nextBtn = document.createElement("button");
-          nextBtn.textContent = "Next →";
+          nextBtn.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block;"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
           nextBtn.disabled = currentTab === tabs.length - 1;
-          nextBtn.style.cssText = `padding:0.5rem 1rem;border-radius:4px;border:1px solid #2d2d34;background:${currentTab === tabs.length - 1 ? '#18181b' : '#202026'};color:${currentTab === tabs.length - 1 ? '#4b5563' : '#ef4444'};cursor:${currentTab === tabs.length - 1 ? 'not-allowed' : 'pointer'};font-family:inherit;font-size:0.875rem;`;
-          nextBtn.onclick = () => {
-            if (currentTab < tabs.length - 1) {
+          nextBtn.style.cssText = `position:absolute;right:1rem;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:50%;border:none;background:${currentTab === tabs.length - 1 ? '#F5F0EE' : '#8B1A1A'};color:${currentTab === tabs.length - 1 ? '#C4A0A0' : 'white'};cursor:${currentTab === tabs.length - 1 ? 'not-allowed' : 'pointer'};display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.1);z-index:10;transition:background 0.2s;`;
+          if (currentTab < tabs.length - 1) {
+            nextBtn.onmouseover = () => { nextBtn.style.background = "#a31e1e"; };
+            nextBtn.onmouseout = () => { nextBtn.style.background = "#8B1A1A"; };
+            nextBtn.onclick = () => {
               currentTab++;
               renderTabContent();
-            }
-          };
+            };
+          }
 
-          navArea.appendChild(prevBtn);
-          navArea.appendChild(slideCount);
-          navArea.appendChild(nextBtn);
+          const slideCount = document.createElement("div");
+          slideCount.style.cssText = "text-align:center;font-size:0.875rem;color:#8B6060;margin-top:1.5rem;";
+          slideCount.textContent = `Slide ${currentTab + 1} of ${tabs.length}`;
 
-          wrapper.appendChild(navArea);
+          tabsCard.appendChild(prevBtn);
+          tabsCard.appendChild(nextBtn);
+          tabsCard.appendChild(slideCount);
+
+          wrapper.appendChild(tabsCard);
         };
 
         renderTabContent();

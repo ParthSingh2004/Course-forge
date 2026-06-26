@@ -83,6 +83,7 @@ export default function RichTextEditor({ value, onChange, placeholder, style, cl
     restoreSelection();
     document.execCommand(command, false, val);
     handleInput();
+    saveSelection();
   };
 
   const applyTextColor = (color) => {
@@ -162,28 +163,7 @@ export default function RichTextEditor({ value, onChange, placeholder, style, cl
           title="Text Color"
         />
         <div style={{ width: '1px', height: '16px', background: '#EAD0D0', margin: '0 4px' }} />
-        <button onMouseDown={(e) => {
-          e.preventDefault();
-          const selection = window.getSelection();
-          if (selection && selection.rangeCount > 0 && !selection.isCollapsed) {
-            const range = selection.getRangeAt(0);
-            const text = selection.toString();
-            const sentences = text.match(/[^.!?\n]+[.!?\n]+/g) || text.split('\n').filter(s => s.trim());
-            if (sentences.length > 0) {
-              const ul = document.createElement('ul');
-              sentences.forEach(sentence => {
-                const li = document.createElement('li');
-                li.textContent = sentence.trim();
-                ul.appendChild(li);
-              });
-              range.deleteContents();
-              range.insertNode(ul);
-              handleInput();
-              return;
-            }
-          }
-          exec('insertUnorderedList');
-        }} style={{ padding: '4px 8px', background: 'transparent', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'inherit' }}>
+        <button onMouseDown={(e) => { e.preventDefault(); exec('insertUnorderedList'); }} style={{ padding: '4px 8px', background: 'transparent', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'inherit' }}>
           <List style={{ width: 14, height: 14 }} />
         </button>
         <div style={{ width: '1px', height: '16px', background: '#EAD0D0', margin: '0 4px' }} />

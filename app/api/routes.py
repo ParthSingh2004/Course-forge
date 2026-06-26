@@ -18,8 +18,8 @@ import shutil
 import tempfile
 import html
 from app.processors.pptx_parser import extract_slides
-from app.processors.story_parser import parse_story_file
 from app.processors.pdf_parser import extract_pdf_slides
+from app.processors.scorm_parser import parse_scorm_package
 from app.processors.scorm_builder import (
     build_course_definition,
     generate_manifest,
@@ -848,19 +848,7 @@ async def upload_pptx(file: UploadFile = File(...)):
     return {"status": "success", "blocks": slides}
 
 
-@router.post("/upload/story")
-async def upload_story(file: UploadFile = File(...)):
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".story") as temp_file:
-        shutil.copyfileobj(file.file, temp_file)
-        temp_file_path = temp_file.name
 
-    try:
-        blocks = await parse_story_file(temp_file_path)
-    finally:
-        if os.path.exists(temp_file_path):
-            os.remove(temp_file_path)
-
-    return {"status": "success", "blocks": blocks}
 
 
 @router.post("/upload/pdf")
@@ -869,6 +857,22 @@ async def upload_pdf(file: UploadFile = File(...)):
     contents = await file.read()
     slides = await extract_pdf_slides(contents)
     return {"status": "success", "blocks": slides}
+
+
+@router.post("/upload/scorm")
+async def upload_scorm(file: UploadFile = File(...)):
+    """Import a SCORM 1.2 or 2004 ZIP package into CourseForge authoring blocks."""
+    contents = await file.read()
+    try:
+        result = parse_scorm_package(contents, _MEDIA_STORE)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to parse SCORM package: {str(e)}",
+        )
+    return result
 
 
 @router.post("/upload/audio")
@@ -1375,6 +1379,7 @@ def map_canvas_item(item: GeneratedCanvasItem, image_type: str, index: int = 0) 
         "h": max(5.0, min(float(item.h), 100.0 - max(0.0, float(item.y)))),
         "zIndex": z,
         "color": item.color or "#111827",
+        "text": item.text or "",
         "rotation": 0,
         "animation": "none",
         "animationDelay": 0,
