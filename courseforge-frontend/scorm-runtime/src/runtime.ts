@@ -1,5 +1,6 @@
 import { ScormAPI } from "./scorm-api";
 import * as THREE from "three";
+import { initKaboomGame } from "./game-runtime";
 import { compressState, decompressState, createInitialState } from "./state-compressor";
 import { TriggerDispatcher } from "./trigger-worker";
 import type {
@@ -1005,7 +1006,13 @@ class CourseForgeRuntime {
   }
 
   private getContrastColor(hex: string): string {
-    if (!hex || hex[0] !== '#') return '#ffffff';
+    if (!hex) return '#ffffff';
+    if (hex.indexOf('gradient') !== -1) {
+      const matches = hex.match(/#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}/);
+      if (matches) hex = matches[0];
+      else return '#ffffff';
+    }
+    if (hex[0] !== '#') return '#ffffff';
     let r = 0, g = 0, b = 0;
     if (hex.length === 4) {
       r = parseInt(hex[1] + hex[1], 16);
@@ -1035,8 +1042,13 @@ class CourseForgeRuntime {
     if (bg) {
       if (bg.type === "color" && bg.value) {
         bgVal = bg.value;
-        container.style.backgroundColor = bg.value;
-        container.style.backgroundImage = "none";
+        if (bg.value.indexOf("gradient") !== -1) {
+          container.style.backgroundImage = bg.value;
+          container.style.backgroundColor = "transparent";
+        } else {
+          container.style.backgroundColor = bg.value;
+          container.style.backgroundImage = "none";
+        }
       } else if (bg.type === "image" && bg.value) {
         container.style.backgroundColor = "#18181b";
         container.style.backgroundImage = `url("${bg.value}")`;
@@ -1232,10 +1244,16 @@ class CourseForgeRuntime {
       // Background color
       if (fmt.bgColor && fmt.bgColor !== 'none') {
         const alpha = fmt.bgOpacity !== undefined ? fmt.bgOpacity : 1;
-        const hex = fmt.bgColor.replace('#', '');
-        const r = parseInt(hex.substring(0, 2), 16);
-        const g = parseInt(hex.substring(2, 4), 16);
-        const b = parseInt(hex.substring(4, 6), 16);
+        let hex = fmt.bgColor.replace('#', '');
+        if (hex.length === 3) {
+          hex = hex.split('').map((c: string) => c + c).join('');
+        }
+        let r = 255, g = 255, b = 255;
+        if (hex.length === 6) {
+          r = parseInt(hex.substring(0, 2), 16);
+          g = parseInt(hex.substring(2, 4), 16);
+          b = parseInt(hex.substring(4, 6), 16);
+        }
         wrapper.style.background = `rgba(${r},${g},${b},${alpha})`;
       }
       // Background image
@@ -1734,8 +1752,9 @@ class CourseForgeRuntime {
         canvasWrap.style.position = "relative";
         canvasWrap.style.width = "100%";
         canvasWrap.style.minHeight = "420px";
-        canvasWrap.style.aspectRatio = "16 / 10";
+        canvasWrap.style.aspectRatio = (comp as any).aspectRatio || "16 / 10";
         canvasWrap.style.overflow = "hidden";
+        canvasWrap.style.zIndex = "1";
         canvasWrap.style.borderRadius = "12px";
         canvasWrap.style.background = comp.canvasBg || "#ffffff";
         canvasWrap.style.boxShadow = "inset 0 0 0 1px rgba(17,24,39,0.06)";
@@ -1753,8 +1772,64 @@ class CourseForgeRuntime {
         });
         resizeObserver.observe(canvasWrap);
 
+        const renderShapeText = (item: any, parentEl: HTMLElement) => {
+          if (!item.text || !item.text.trim()) return;
+
+          const readableTextColor = (hex: string) => {
+            const r = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex || "");
+            if (!r) return "#111827";
+            const red = parseInt(r[1], 16);
+            const green = parseInt(r[2], 16);
+            const blue = parseInt(r[3], 16);
+            return (red * 0.299 + green * 0.587 + blue * 0.114) > 150 ? "#111827" : "#ffffff";
+          };
+
+          let area = "default";
+          if (item.type === "circle") {
+            area = "circle";
+          } else if (item.type === "triangle") {
+            area = "triangle";
+          } else if (item.type === "arrow-up") {
+            area = "narrow";
+          }
+
+          const insetMap: Record<string, { width: string; height: string; top: string }> = {
+            default: { width: "78%", height: "52%", top: "50%" },
+            circle: { width: "66%", height: "52%", top: "50%" },
+            triangle: { width: "62%", height: "38%", top: "62%" },
+            narrow: { width: "58%", height: "42%", top: "52%" },
+          };
+
+          const areaStyle = insetMap[area] || insetMap.default;
+
+          const textEl = document.createElement("div");
+          textEl.style.position = "absolute";
+          textEl.style.left = "50%";
+          textEl.style.top = areaStyle.top;
+          textEl.style.transform = "translate(-50%, -50%)";
+          textEl.style.width = areaStyle.width;
+          textEl.style.height = areaStyle.height;
+          textEl.style.display = "flex";
+          textEl.style.alignItems = "center";
+          textEl.style.justifyContent = "center";
+          textEl.style.textAlign = "center";
+          textEl.style.overflow = "hidden";
+          textEl.style.color = readableTextColor(item.color);
+          textEl.style.fontFamily = "'DM Sans', 'Roboto', sans-serif";
+          textEl.style.fontSize = `calc(var(--canvas-scale, 1) * 13px)`;
+          textEl.style.fontWeight = "700";
+          textEl.style.lineHeight = "1.2";
+          textEl.style.whiteSpace = "pre-wrap";
+          textEl.style.wordBreak = "break-word";
+          textEl.style.pointerEvents = "none";
+          textEl.style.zIndex = "2";
+          textEl.textContent = item.text;
+
+          parentEl.appendChild(textEl);
+        };
+
         const items = [...(comp.items || [])].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
-        items.forEach((item) => {
+        items.forEach((item: any) => {
           const itemEl = document.createElement("div");
           itemEl.style.position = "absolute";
           itemEl.style.left = `${item.x}%`;
@@ -1767,22 +1842,90 @@ class CourseForgeRuntime {
           itemEl.style.transform = `rotate(${item.rotation || 0}deg)`;
           itemEl.style.transformOrigin = "50% 50%";
 
-          if (item.type === "rect" || item.type === "circle") {
+          const strokeWidth = item.strokeWidth || 0;
+          const strokeColor = item.strokeColor || "#111827";
+          const borderStyle = item.borderStyle || "solid";
+
+          if (item.opacity !== undefined) {
+            itemEl.style.opacity = String(item.opacity / 100);
+          }
+
+          if (item.shadowColor && item.shadowColor !== "transparent") {
+            const shadowStr = `${item.shadowOffsetX || 0}px ${item.shadowOffsetY || 0}px ${item.shadowBlur || 0}px ${item.shadowColor}`;
+            itemEl.style.filter = `drop-shadow(${shadowStr})`;
+          }
+
+          if (item.type === "line") {
+            const markerId = `cf-line-arrow-${item.id || Math.random().toString(36).slice(2)}`;
+            const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+            svg.setAttribute("viewBox", "0 0 100 100");
+            svg.setAttribute("preserveAspectRatio", "none");
+            svg.setAttribute("width", "100%");
+            svg.setAttribute("height", "100%");
+            svg.style.display = "block";
+            svg.style.overflow = "visible";
+
+            if (item.arrowStart || item.arrowEnd) {
+              const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+              const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
+              marker.setAttribute("id", markerId);
+              marker.setAttribute("markerWidth", "8");
+              marker.setAttribute("markerHeight", "8");
+              marker.setAttribute("refX", "7");
+              marker.setAttribute("refY", "4");
+              marker.setAttribute("orient", "auto-start-reverse");
+              marker.setAttribute("markerUnits", "strokeWidth");
+              const arrowPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+              arrowPath.setAttribute("d", "M0,0 L8,4 L0,8 Z");
+              arrowPath.setAttribute("fill", strokeColor);
+              marker.appendChild(arrowPath);
+              defs.appendChild(marker);
+              svg.appendChild(defs);
+            }
+
+            const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+            line.setAttribute("x1", String(item.x1 ?? 0));
+            line.setAttribute("y1", String(item.y1 ?? 50));
+            line.setAttribute("x2", String(item.x2 ?? 100));
+            line.setAttribute("y2", String(item.y2 ?? 50));
+            line.setAttribute("stroke", strokeColor);
+            line.setAttribute("stroke-width", String(strokeWidth || 1.5));
+            line.setAttribute("vector-effect", "non-scaling-stroke");
+            if (borderStyle === "dashed") {
+              line.setAttribute("stroke-dasharray", "5,5");
+            } else if (borderStyle === "dotted") {
+              line.setAttribute("stroke-dasharray", "2,2");
+            }
+            if (item.arrowEnd) line.setAttribute("marker-end", `url(#${markerId})`);
+            if (item.arrowStart) line.setAttribute("marker-start", `url(#${markerId})`);
+            svg.appendChild(line);
+            itemEl.appendChild(svg);
+
+          } else if (item.type === "rect" || item.type === "circle") {
             const shape = document.createElement("div");
             shape.style.width = "100%";
             shape.style.height = "100%";
             shape.style.background = item.color || "#3b82f6";
-            shape.style.borderRadius = item.type === "circle" ? "50%" : "4px";
-            shape.style.boxShadow = "0 4px 10px rgba(17, 24, 39, 0.15), 0 1px 4px rgba(17, 24, 39, 0.08)";
-            shape.style.border = (item.strokeWidth || 0) > 0
-              ? `${item.strokeWidth}px solid ${item.strokeColor || "#111827"}`
-              : "1px solid rgba(17, 24, 39, 0.08)";
+            
+            let borderRadiusVal = "4px";
+            if (item.type === "circle") {
+              borderRadiusVal = "50%";
+            } else if (item.borderRadius !== undefined) {
+              borderRadiusVal = `${item.borderRadius}%`;
+            }
+            shape.style.borderRadius = borderRadiusVal;
+
+            if (strokeWidth > 0) {
+              shape.style.border = `${strokeWidth}px ${borderStyle} ${strokeColor}`;
+            } else {
+              shape.style.border = "1px solid rgba(17, 24, 39, 0.08)";
+            }
             shape.style.boxSizing = "border-box";
             itemEl.appendChild(shape);
+            renderShapeText(item, itemEl);
 
           } else if (item.type === "triangle" || SHAPE_PATHS[item.type]) {
-            // Generic SVG shape renderer for triangle + all extended shapes
-            const shapeDef = item.type === "triangle"
+            const shapeDef: { type: "polygon" | "path"; d?: string; points?: string } = item.type === "triangle"
               ? { type: "polygon", points: "50,0 100,100 0,100" }
               : SHAPE_PATHS[item.type];
 
@@ -1792,26 +1935,39 @@ class CourseForgeRuntime {
             svg.setAttribute("width", "100%");
             svg.setAttribute("height", "100%");
             svg.style.display = "block";
-            svg.style.filter = "drop-shadow(0px 4px 6px rgba(17,24,39,0.12))";
 
-            const strokeAttrs = (item.strokeWidth || 0) > 0
-              ? { stroke: item.strokeColor || "#111827", "stroke-width": String(item.strokeWidth), "vector-effect": "non-scaling-stroke" }
-              : { stroke: "none" };
+            const hasStroke = strokeWidth > 0;
+
+            const applyStroke = (el: SVGElement) => {
+              if (hasStroke) {
+                el.setAttribute("stroke", strokeColor);
+                el.setAttribute("stroke-width", String(strokeWidth));
+                el.setAttribute("vector-effect", "non-scaling-stroke");
+                if (borderStyle === "dashed") {
+                  el.setAttribute("stroke-dasharray", "5,5");
+                } else if (borderStyle === "dotted") {
+                  el.setAttribute("stroke-dasharray", "2,2");
+                }
+              } else {
+                el.setAttribute("stroke", "none");
+              }
+            };
 
             if (shapeDef.type === "polygon") {
               const polygon = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
               polygon.setAttribute("points", shapeDef.points!);
               polygon.setAttribute("fill", item.color || "#3b82f6");
-              Object.entries(strokeAttrs).forEach(([k, v]) => polygon.setAttribute(k, v));
+              applyStroke(polygon);
               svg.appendChild(polygon);
             } else {
               const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
               path.setAttribute("d", shapeDef.d!);
               path.setAttribute("fill", item.color || "#3b82f6");
-              Object.entries(strokeAttrs).forEach(([k, v]) => path.setAttribute(k, v));
+              applyStroke(path);
               svg.appendChild(path);
             }
             itemEl.appendChild(svg);
+            renderShapeText(item, itemEl);
 
           } else if (item.type === "image") {
             const img = document.createElement("img");
@@ -1819,8 +1975,8 @@ class CourseForgeRuntime {
             img.style.height = "100%";
             img.style.objectFit = "contain";
             img.style.display = "block";
-            if ((item.strokeWidth || 0) > 0) {
-              img.style.border = `${item.strokeWidth}px solid ${item.strokeColor || "#111827"}`;
+            if (strokeWidth > 0) {
+              img.style.border = `${strokeWidth}px ${borderStyle} ${strokeColor}`;
               img.style.boxSizing = "border-box";
             }
             img.src = item.src || "";
@@ -1828,11 +1984,10 @@ class CourseForgeRuntime {
             itemEl.appendChild(img);
 
           } else if (item.type === "text") {
-            itemEl.style.height = "auto";
-            // Mirror authoring view: 18px grip bar offset + 4px textarea top padding = 22px
-            itemEl.style.paddingTop = "22px";
+            itemEl.style.height = `${item.h || 20}%`;
+            itemEl.style.paddingTop = "0px";
 
-            // Text box background
+            /* Text box background */
             if ((item.boxBgOpacity || 0) > 0 && item.boxBg) {
               const hex = item.boxBg.replace("#", "");
               const r = parseInt(hex.substring(0, 2), 16);
@@ -1843,9 +1998,13 @@ class CourseForgeRuntime {
               itemEl.style.borderRadius = `${item.boxBorderRadius ?? 4}px`;
             }
 
+            if (strokeWidth > 0) {
+              itemEl.style.border = `${strokeWidth}px ${borderStyle} ${strokeColor}`;
+            }
+
             const text = document.createElement("div");
             text.style.width = "100%";
-            text.style.height = "auto";
+            text.style.minHeight = "100%";
             text.style.color = item.color || "#111827";
             text.style.fontSize = `calc(var(--canvas-scale, 1) * ${item.fontSize || 16}px)`;
             text.style.fontFamily = (!item.fontFamily || item.fontFamily === "inherit")
@@ -1859,12 +2018,29 @@ class CourseForgeRuntime {
             text.style.letterSpacing = `calc(var(--canvas-scale, 1) * ${item.letterSpacing || 0}px)`;
             text.style.whiteSpace = "pre-wrap";
             text.style.wordBreak = "break-word";
+            text.style.overflow = "visible";
             text.style.background = "transparent";
             text.style.border = "none";
-            // Match the 4px 6px textarea padding from the authoring view
             text.style.padding = "0 6px";
             text.style.margin = "0";
-            text.textContent = item.text || "";
+            if (item.contentHtml) {
+              text.innerHTML = item.contentHtml;
+              text.querySelectorAll("p").forEach((paragraph) => {
+                const paragraphEl = paragraph as HTMLElement;
+                paragraphEl.style.margin = paragraphEl.style.margin || "0";
+              });
+              text.querySelectorAll("ul, ol").forEach((list) => {
+                const listEl = list as HTMLElement;
+                listEl.style.whiteSpace = "normal";
+                listEl.style.marginTop = listEl.style.marginTop || "0";
+                listEl.style.marginBottom = listEl.style.marginBottom || "6px";
+              });
+              text.querySelectorAll("li").forEach((listItem) => {
+                (listItem as HTMLElement).style.display = "list-item";
+              });
+            } else {
+              text.textContent = item.text || "";
+            }
             itemEl.appendChild(text);
           }
 
@@ -3764,6 +3940,116 @@ class CourseForgeRuntime {
         break;
       }
 
+      case "game_quiz": {
+        wrapper.className += " cf-rt-quiz-block";
+        const gameId = comp.id;
+        const isComplete = this.state.mandatoryCompleted.includes(gameId);
+
+        if (comp.mandatory) {
+          const badge = document.createElement("div");
+          badge.id = `mandatory-badge-${gameId}`;
+          badge.style.cssText = `font-size:10px;font-weight:700;letter-spacing:0.15em;padding:4px 10px;border-radius:6px;margin-bottom:8px;display:inline-block;`;
+          if (isComplete) {
+            badge.textContent = "✓ COMPLETED";
+            badge.style.background = "#052e16";
+            badge.style.color = "#4ade80";
+            badge.style.border = "1px solid #166534";
+          } else {
+            badge.textContent = "⚠ MANDATORY — Complete to continue";
+            badge.style.background = "#2a0a0a";
+            badge.style.color = "#f87171";
+            badge.style.border = "1px solid #7f1d1d";
+          }
+          wrapper.appendChild(badge);
+        }
+
+        // Create container for the game
+        const gameContainer = document.createElement("div");
+        gameContainer.style.position = "relative";
+        gameContainer.style.width = "100%";
+        gameContainer.style.maxWidth = "800px";
+        gameContainer.style.margin = "0 auto";
+        gameContainer.style.aspectRatio = "800 / 450";
+        gameContainer.style.backgroundColor = "#0f172a";
+        gameContainer.style.borderRadius = "8px";
+        gameContainer.style.overflow = "hidden";
+        gameContainer.style.boxShadow = "0 10px 15px -3px rgba(0, 0, 0, 0.3)";
+
+        // Create canvas
+        const canvas = document.createElement("canvas");
+        const canvasId = `kaboom-canvas-${gameId}`;
+        canvas.id = canvasId;
+        canvas.style.width = "100%";
+        canvas.style.height = "100%";
+        canvas.style.display = "block";
+        gameContainer.appendChild(canvas);
+
+        // Create overlay div for start screen/controls info
+        const overlay = document.createElement("div");
+        gameContainer.appendChild(overlay);
+
+        wrapper.appendChild(gameContainer);
+
+        // Clean up event listeners automatically when the game element is removed from DOM
+        const onFullscreenChange = () => {
+          if (!document.body.contains(gameContainer)) {
+            document.removeEventListener("fullscreenchange", onFullscreenChange);
+            return;
+          }
+          if (!document.fullscreenElement) {
+            gameContainer.classList.remove("cf-rt-game-fullslide");
+          }
+        };
+        document.addEventListener("fullscreenchange", onFullscreenChange);
+
+        const onKeyDown = (e: KeyboardEvent) => {
+          if (!document.body.contains(gameContainer)) {
+            document.removeEventListener("keydown", onKeyDown);
+            return;
+          }
+          if (e.key === "Escape" && gameContainer.classList.contains("cf-rt-game-fullslide")) {
+            gameContainer.classList.remove("cf-rt-game-fullslide");
+          }
+        };
+        document.addEventListener("keydown", onKeyDown);
+
+        // Delay initialization to ensure element is in the DOM
+        requestAnimationFrame(() => {
+          initKaboomGame(
+            comp,
+            canvasId,
+            overlay,
+            () => {
+              // Minimize/Win handler: toggle fullscreen or fallback full-slide
+              const isFullscreen = document.fullscreenElement || gameContainer.classList.contains("cf-rt-game-fullslide");
+              if (isFullscreen) {
+                if (document.fullscreenElement) {
+                  document.exitFullscreen().catch(err => console.error("Exit fullscreen failed:", err));
+                }
+                gameContainer.classList.remove("cf-rt-game-fullslide");
+                return false;
+              } else {
+                if (gameContainer.requestFullscreen) {
+                  gameContainer.requestFullscreen().catch(err => {
+                    console.warn("Fullscreen request failed, falling back to CSS full-slide mode:", err);
+                    gameContainer.classList.add("cf-rt-game-fullslide");
+                  });
+                } else {
+                  gameContainer.classList.add("cf-rt-game-fullslide");
+                }
+                return true;
+              }
+            },
+            (score: number) => {
+              // Submit score handler
+              this.submitGenericQuiz(gameId, score / 100);
+            }
+          );
+        });
+
+        break;
+      }
+
       default:
         return null;
     }
@@ -4070,6 +4356,25 @@ class CourseForgeRuntime {
 
   private registerKeyboardNav(): void {
     document.addEventListener("keydown", (e) => {
+      // Ignore navigation key intercepts if the user is typing or interacting with a game canvas
+      const target = e.target as HTMLElement | null;
+      if (
+        (target && (
+          target.tagName === "CANVAS" ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable
+        )) ||
+        (document.activeElement && (
+          document.activeElement.tagName === "CANVAS" ||
+          document.activeElement.tagName === "INPUT" ||
+          document.activeElement.tagName === "TEXTAREA" ||
+          document.activeElement.getAttribute("contenteditable") === "true"
+        ))
+      ) {
+        return;
+      }
+
       if (e.key === "ArrowRight" || e.key === "ArrowDown") {
         e.preventDefault();
         this.nextSlide();

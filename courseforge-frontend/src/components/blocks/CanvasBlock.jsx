@@ -110,7 +110,7 @@ const SHAPE_PATHS = {
 
 const SHAPE_TYPE_LABELS = {
     rect: 'Rectangle', circle: 'Circle', triangle: 'Triangle',
-    text: 'Text Box', image: 'Image',
+    text: 'Text Box', image: 'Image', line: 'Line',
     'arrow-right': 'Arrow →', 'arrow-up': 'Arrow ↑',
     star: 'Star', hexagon: 'Hexagon', diamond: 'Diamond',
     pentagon: 'Pentagon', 'speech-bubble': 'Speech Bubble', banner: 'Banner',
@@ -118,7 +118,7 @@ const SHAPE_TYPE_LABELS = {
 
 const DEFAULT_SIZES = {
     rect: [22, 16], circle: [10, 16], triangle: [20, 18],
-    text: [28, 14], image: [30, 25],
+    text: [28, 14], image: [30, 25], line: [24, 2],
     'arrow-right': [24, 16], 'arrow-up': [16, 22],
     star: [18, 18], hexagon: [18, 20], diamond: [16, 20],
     pentagon: [18, 20], 'speech-bubble': [26, 20], banner: [30, 16],
@@ -152,7 +152,13 @@ const makeItem = (type, zIndex) => {
         boxBorderRadius: isText ? 4 : undefined,    // px
         // ── Stroke / border (non-text, non-image items) ───────────────────
         strokeColor: (!isText && type !== 'image') ? '#111827' : undefined,
-        strokeWidth: (!isText && type !== 'image') ? 0 : undefined,
+        strokeWidth: type === 'line' ? 2 : ((!isText && type !== 'image') ? 0 : undefined),
+        x1: type === 'line' ? 0 : undefined,
+        y1: type === 'line' ? 50 : undefined,
+        x2: type === 'line' ? 100 : undefined,
+        y2: type === 'line' ? 50 : undefined,
+        arrowStart: type === 'line' ? false : undefined,
+        arrowEnd: type === 'line' ? true : undefined,
         // ── Image ─────────────────────────────────────────────────────────
         src: type === 'image' ? '' : undefined,
     };
@@ -254,7 +260,7 @@ function ShapeTextOverlay({ item, onTextChange, onSelect, onMoveMouseDown, area 
                 background: 'transparent',
                 color: readableTextColor(item.color),
                 fontFamily: "'DM Sans', 'Roboto', sans-serif",
-                fontSize: 13,
+                fontSize: 'calc(var(--canvas-scale, 1) * 13px)',
                 fontWeight: 700,
                 lineHeight: 1.2,
                 textAlign: 'center',
@@ -271,7 +277,7 @@ function ShapeTextOverlay({ item, onTextChange, onSelect, onMoveMouseDown, area 
 function SvgShape({ item, isSelected, allowControls = true, onMoveMouseDown, onResizeMouseDown, onRotateMouseDown, onTextChange, onSelect, registerItemNode }) {
     const def = SHAPE_PATHS[item.type];
     const strokeProps = item.strokeWidth > 0
-        ? { stroke: item.strokeColor || '#111827', strokeWidth: item.strokeWidth, vectorEffect: 'non-scaling-stroke' }
+        ? { stroke: item.strokeColor || '#111827', strokeWidth: item.strokeWidth, vectorEffect: 'non-scaling-stroke', strokeDasharray: (item.borderStyle || 'solid') === 'dashed' ? '5,5' : ((item.borderStyle || 'solid') === 'dotted' ? '2,2' : undefined) }
         : { stroke: 'none' };
 
     const baseStyle = {
@@ -283,6 +289,10 @@ function SvgShape({ item, isSelected, allowControls = true, onMoveMouseDown, onR
         transform: `rotate(${item.rotation || 0}deg)`,
         transformOrigin: '50% 50%',
         pointerEvents: 'none',
+        opacity: item.opacity !== undefined ? item.opacity / 100 : 1,
+        filter: (item.shadowColor && item.shadowColor !== 'transparent')
+            ? `drop-shadow(${item.shadowOffsetX || 0}px ${item.shadowOffsetY || 0}px ${item.shadowBlur || 0}px ${item.shadowColor})`
+            : 'none',
     };
 
     return (
@@ -418,9 +428,77 @@ function ItemElement({ item, isSelected, allowControls = true, onMoveMouseDown, 
         boxSizing: 'border-box',
         transform: `rotate(${item.rotation || 0}deg)`,
         transformOrigin: '50% 50%',
+        opacity: item.opacity !== undefined ? item.opacity / 100 : 1,
+        filter: (item.shadowColor && item.shadowColor !== 'transparent')
+            ? `drop-shadow(${item.shadowOffsetX || 0}px ${item.shadowOffsetY || 0}px ${item.shadowBlur || 0}px ${item.shadowColor})`
+            : 'none',
     };
 
     // ── Extended SVG shapes ───────────────────────────────────────────────────
+    if (type === 'line') {
+        const markerId = `cf-line-arrow-${item.id}`;
+        const strokeColor = item.strokeColor || '#111827';
+        const strokeWidth = item.strokeWidth || 2;
+        const borderStyle = item.borderStyle || 'solid';
+        const dashArray = borderStyle === 'dashed' ? '5,5' : (borderStyle === 'dotted' ? '2,2' : undefined);
+
+        return (
+            <div
+                ref={(node) => registerItemNode(item.id, node)}
+                onMouseDown={(e) => onMoveMouseDown(e, item)}
+                style={{
+                    ...baseStyle,
+                    pointerEvents: 'all',
+                    cursor: 'move',
+                    outline: isSelected ? '2px solid #3b82f6' : 'none',
+                    outlineOffset: 4,
+                }}
+            >
+                <svg
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    width="100%"
+                    height="100%"
+                    style={{ display: 'block', overflow: 'visible' }}
+                >
+                    {(item.arrowStart || item.arrowEnd) && (
+                        <defs>
+                            <marker
+                                id={markerId}
+                                markerWidth="8"
+                                markerHeight="8"
+                                refX="7"
+                                refY="4"
+                                orient="auto-start-reverse"
+                                markerUnits="strokeWidth"
+                            >
+                                <path d="M0,0 L8,4 L0,8 Z" fill={strokeColor} />
+                            </marker>
+                        </defs>
+                    )}
+                    <line
+                        x1={item.x1 ?? 0}
+                        y1={item.y1 ?? 50}
+                        x2={item.x2 ?? 100}
+                        y2={item.y2 ?? 50}
+                        stroke={strokeColor}
+                        strokeWidth={strokeWidth}
+                        strokeDasharray={dashArray}
+                        vectorEffect="non-scaling-stroke"
+                        markerStart={item.arrowStart ? `url(#${markerId})` : undefined}
+                        markerEnd={item.arrowEnd ? `url(#${markerId})` : undefined}
+                    />
+                </svg>
+                {isSelected && allowControls && (
+                    <>
+                        <ResizeHandles onResizeMouseDown={onResizeMouseDown} extraStyle={{ pointerEvents: 'all' }} />
+                        <RotationHandle onRotateMouseDown={onRotateMouseDown} extraStyle={{ pointerEvents: 'all' }} />
+                    </>
+                )}
+            </div>
+        );
+    }
+
     if (SHAPE_PATHS[type]) {
         return (
             <SvgShape
@@ -440,7 +518,7 @@ function ItemElement({ item, isSelected, allowControls = true, onMoveMouseDown, 
     // ── Triangle ──────────────────────────────────────────────────────────────
     if (type === 'triangle') {
         const strokeProps = item.strokeWidth > 0
-            ? { stroke: item.strokeColor || '#111827', strokeWidth: item.strokeWidth, vectorEffect: 'non-scaling-stroke' }
+            ? { stroke: item.strokeColor || '#111827', strokeWidth: item.strokeWidth, vectorEffect: 'non-scaling-stroke', strokeDasharray: (item.borderStyle || 'solid') === 'dashed' ? '5,5' : ((item.borderStyle || 'solid') === 'dotted' ? '2,2' : undefined) }
             : { stroke: 'none' };
         return (
             <div ref={(node) => registerItemNode(item.id, node)} style={{ ...baseStyle, pointerEvents: 'none' }}>
@@ -491,19 +569,22 @@ function ItemElement({ item, isSelected, allowControls = true, onMoveMouseDown, 
             ? '2px solid #3b82f6'
             : isHovered
                 ? '2px dashed #93c5fd'
-                : '2px solid transparent';
+                : item.strokeWidth > 0
+                    ? `${item.strokeWidth}px ${item.borderStyle || 'solid'} ${item.strokeColor || '#111827'}`
+                    : '2px solid transparent';
 
         const sharedTextStyle = {
             fontFamily: item.fontFamily === 'inherit' || !item.fontFamily ? "'DM Sans', 'Roboto', sans-serif" : item.fontFamily,
-            fontSize: `${fontSize}px`,
+            fontSize: `calc(var(--canvas-scale, 1) * ${fontSize}px)`,
             color,
-            padding: '4px 6px',
+            padding: `calc(var(--canvas-scale, 1) * 4px) calc(var(--canvas-scale, 1) * 6px)`,
             wordWrap: 'break-word',
             lineHeight: item.lineHeight || 1.5,
             fontWeight: item.fontWeight || 'normal',
             fontStyle: item.fontStyle || 'normal',
             textDecoration: item.textDecoration || 'none',
             textAlign: item.textAlign || 'left',
+            letterSpacing: `calc(var(--canvas-scale, 1) * ${item.letterSpacing || 0}px)`,
         };
 
         return (
@@ -617,13 +698,31 @@ function ItemElement({ item, isSelected, allowControls = true, onMoveMouseDown, 
                             ...sharedTextStyle,
                             width: '100%',
                             minHeight: '1.5em',
-                            whiteSpace: 'pre-wrap',
-                            wordBreak: 'break-word',
                             cursor: isSelected ? 'move' : 'default',
                             userSelect: 'none',
                         }}
                     >
-                        {text || <span style={{ opacity: 0.4 }}>Type here…</span>}
+                        {item.contentHtml ? (
+                            <div
+                                dangerouslySetInnerHTML={{ __html: item.contentHtml }}
+                                contentEditable={allowControls}
+                                suppressContentEditableWarning
+                                onBlur={(e) => {
+                                    const newHtml = e.currentTarget.innerHTML;
+                                    if (newHtml !== item.contentHtml) {
+                                        onPatch({ contentHtml: newHtml });
+                                    }
+                                }}
+                                onMouseDown={(e) => {
+                                    e.stopPropagation();
+                                }}
+                                style={{ outline: 'none', cursor: 'text' }}
+                            />
+                        ) : (
+                            <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                                {text || <span style={{ opacity: 0.4 }}>Type here…</span>}
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -640,8 +739,9 @@ function ItemElement({ item, isSelected, allowControls = true, onMoveMouseDown, 
 
     // ── Image ──────────────────────────────────────────────────────────────────
     if (type === 'image') {
+        const borderStyleVal = item.borderStyle || 'solid';
         const strokeBorder = item.strokeWidth > 0
-            ? `${item.strokeWidth}px solid ${item.strokeColor || '#111827'}`
+            ? `${item.strokeWidth}px ${borderStyleVal} ${item.strokeColor || '#111827'}`
             : 'none';
         return (
             <div
@@ -677,8 +777,9 @@ function ItemElement({ item, isSelected, allowControls = true, onMoveMouseDown, 
     }
 
     // ── Rect / Circle ─────────────────────────────────────────────────────────
+    const borderStyleVal = item.borderStyle || 'solid';
     const strokeBorder = item.strokeWidth > 0
-        ? `${item.strokeWidth}px solid ${item.strokeColor || '#111827'}`
+        ? `${item.strokeWidth}px ${borderStyleVal} ${item.strokeColor || '#111827'}`
         : '1px solid rgba(17, 24, 39, 0.08)';
 
     return (
@@ -696,8 +797,8 @@ function ItemElement({ item, isSelected, allowControls = true, onMoveMouseDown, 
             <div style={{
                 width: '100%', height: '100%',
                 background: color,
-                borderRadius: type === 'circle' ? '50%' : 4,
-                boxShadow: '0 4px 10px rgba(17, 24, 39, 0.15), 0 1px 4px rgba(17, 24, 39, 0.08)',
+                borderRadius: type === 'circle' ? '50%' : (item.borderRadius !== undefined ? `${item.borderRadius}%` : 4),
+                boxShadow: 'none',
                 border: strokeBorder,
                 boxSizing: 'border-box',
             }} />
@@ -829,6 +930,28 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
     useEffect(() => { onUpdateRef.current = onUpdate; });
     useEffect(() => { itemsRef.current = items; }, [items]);
     useEffect(() => { canvasBgRef.current = canvasBg; }, [canvasBg]);
+
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+
+        const updateScale = () => {
+            const width = canvas.clientWidth;
+            const ratio = width / 1000;
+            canvas.style.setProperty('--canvas-scale', String(ratio));
+        };
+
+        updateScale();
+
+        const resizeObserver = new ResizeObserver(() => {
+            updateScale();
+        });
+        resizeObserver.observe(canvas);
+
+        return () => {
+            resizeObserver.disconnect();
+        };
+    }, []);
 
     const registerItemNode = (id, node) => {
         if (node) {
@@ -1157,6 +1280,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
         setSelectedId(item.id);
         draggingRef.current = {
             itemId: item.id,
+            itemId: item.id,
             mode: 'resize',
             handle,
             startMouseX: e.clientX,
@@ -1266,6 +1390,8 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
             {/* ── Body ────────────────────────────────────────────────────── */}
             <div style={{ display: 'flex', flex: 1, height: '100%', minHeight: 0 }}>
 
+
+
                 {/* Canvas column */}
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'auto', minHeight: 0 }}>
 
@@ -1273,7 +1399,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
                     <div style={{
                         flex: 'none',
                         width: '100%',
-                        aspectRatio: '16 / 10',
+                        aspectRatio: block.aspectRatio || '16 / 10',
                         position: 'relative',
                     }}>
                         <div
@@ -1286,6 +1412,7 @@ const CanvasBlock = forwardRef(({ block, onUpdate, isSlide = false, selectedId: 
                                 background: canvasBg,
                                 overflow: 'hidden',
                                 cursor: 'default',
+                                zIndex: 1,
                             }}
                         >
                             {/* Dot grid overlay */}
@@ -1407,35 +1534,146 @@ function SelectedPanel({ item, onPatch, onDelete, onDuplicate, onBringForward, o
                 </div>
             )}
 
-            {/* ── Stroke / Border (non-text items) ──────────────────────────────── */}
-            {item.type !== 'text' && (
-                <div>
-                    <Label>Border / Stroke</Label>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                        <input
-                            type="color"
-                            value={item.strokeColor || '#111827'}
-                            onChange={e => onPatch({ strokeColor: e.target.value })}
-                            style={{ width: 30, height: 30, border: '1px solid #e5e7eb', borderRadius: 6, cursor: 'pointer', padding: 2 }}
-                            title="Stroke color"
-                        />
-                        <span style={{ color: '#6b7280', fontSize: '0.65rem', flex: 1 }}>
-                            Width: {item.strokeWidth ?? 0}px
-                        </span>
-                        <button
-                            onClick={() => onPatch({ strokeWidth: 0 })}
-                            style={{ fontSize: '0.6rem', color: '#9ca3af', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 4px' }}
-                            title="Remove stroke"
-                        >✕</button>
-                    </div>
+            {/* ── Stroke / Border ──────────────────────────────── */}
+            <div>
+                <Label>Border / Stroke</Label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                     <input
-                        type="range" min={0} max={12} step={1}
-                        value={item.strokeWidth ?? 0}
-                        onChange={e => onPatch({ strokeWidth: Number(e.target.value) })}
-                        style={{ width: '100%', accentColor: '#3b82f6' }}
+                        type="color"
+                        value={item.strokeColor || '#111827'}
+                        onChange={e => onPatch({ strokeColor: e.target.value })}
+                        style={{ width: 30, height: 30, border: '1px solid #e5e7eb', borderRadius: 6, cursor: 'pointer', padding: 2 }}
+                        title="Stroke color"
+                        onMouseDown={e => e.stopPropagation()}
+                    />
+                    <span style={{ color: '#6b7280', fontSize: '0.65rem', flex: 1 }}>
+                        Width: {item.strokeWidth ?? 0}px
+                    </span>
+                    <select
+                        value={item.borderStyle || 'solid'}
+                        onChange={e => onPatch({ borderStyle: e.target.value })}
+                        onMouseDown={e => e.stopPropagation()}
+                        style={{
+                            fontSize: '0.65rem',
+                            border: '1px solid #d1d5db',
+                            borderRadius: 4,
+                            padding: '2px 4px',
+                            background: '#ffffff',
+                            color: '#374151',
+                            outline: 'none',
+                        }}
+                    >
+                        <option value="solid">Solid</option>
+                        <option value="dashed">Dashed</option>
+                        <option value="dotted">Dotted</option>
+                    </select>
+                    <button
+                        onClick={() => onPatch({ strokeWidth: 0 })}
+                        style={{ fontSize: '0.6rem', color: '#9ca3af', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 4px' }}
+                        title="Remove stroke"
+                    >✕</button>
+                </div>
+                <input
+                    type="range" min={0} max={12} step={1}
+                    value={item.strokeWidth ?? 0}
+                    onChange={e => onPatch({ strokeWidth: Number(e.target.value) })}
+                    style={{ width: '100%', accentColor: '#3b82f6', marginBottom: 8 }}
+                    onMouseDown={e => e.stopPropagation()}
+                />
+            </div>
+
+            {/* ── Opacity & Border Radius ──────────────────────── */}
+            <div>
+                <Label>Opacity — {item.opacity ?? 100}%</Label>
+                <input
+                    type="range" min={0} max={100} step={5}
+                    value={item.opacity ?? 100}
+                    onChange={e => onPatch({ opacity: Number(e.target.value) })}
+                    style={{ width: '100%', accentColor: '#3b82f6', marginBottom: 8 }}
+                    onMouseDown={e => e.stopPropagation()}
+                />
+                
+                {item.type === 'rect' && (
+                    <>
+                        <Label>Corner Radius — {item.borderRadius ?? 0}%</Label>
+                        <input
+                            type="range" min={0} max={50} step={1}
+                            value={item.borderRadius ?? 0}
+                            onChange={e => onPatch({ borderRadius: Number(e.target.value) })}
+                            style={{ width: '100%', accentColor: '#3b82f6', marginBottom: 8 }}
+                            onMouseDown={e => e.stopPropagation()}
+                        />
+                    </>
+                )}
+            </div>
+
+            {/* ── Shadow Editor ────────────────────────────────── */}
+            <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                    <Label style={{ margin: 0 }}>Drop Shadow</Label>
+                    <input
+                        type="checkbox"
+                        checked={!!(item.shadowColor && item.shadowColor !== 'transparent')}
+                        onChange={e => {
+                            if (e.target.checked) {
+                                onPatch({
+                                    shadowColor: 'rgba(17, 24, 39, 0.25)',
+                                    shadowOffsetX: 4,
+                                    shadowOffsetY: 4,
+                                    shadowBlur: 8
+                                });
+                            } else {
+                                onPatch({ shadowColor: 'transparent' });
+                            }
+                        }}
+                        onMouseDown={e => e.stopPropagation()}
                     />
                 </div>
-            )}
+                {item.shadowColor && item.shadowColor !== 'transparent' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 8, borderLeft: '2px solid #e5e7eb' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <input
+                                type="color"
+                                value={item.shadowColor.startsWith('rgba') ? '#111827' : (item.shadowColor || '#111827')}
+                                onChange={e => onPatch({ shadowColor: e.target.value })}
+                                style={{ width: 24, height: 24, border: '1px solid #e5e7eb', borderRadius: 4, cursor: 'pointer', padding: 2 }}
+                                onMouseDown={e => e.stopPropagation()}
+                            />
+                            <span style={{ fontSize: '0.65rem', color: '#6b7280' }}>Color</span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: '0.65rem', color: '#6b7280', width: 60 }}>Offset X ({item.shadowOffsetX ?? 0}px)</span>
+                            <input
+                                type="range" min={-20} max={20} step={1}
+                                value={item.shadowOffsetX ?? 0}
+                                onChange={e => onPatch({ shadowOffsetX: Number(e.target.value) })}
+                                style={{ flex: 1, accentColor: '#3b82f6' }}
+                                onMouseDown={e => e.stopPropagation()}
+                            />
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: '0.65rem', color: '#6b7280', width: 60 }}>Offset Y ({item.shadowOffsetY ?? 0}px)</span>
+                            <input
+                                type="range" min={-20} max={20} step={1}
+                                value={item.shadowOffsetY ?? 0}
+                                onChange={e => onPatch({ shadowOffsetY: Number(e.target.value) })}
+                                style={{ flex: 1, accentColor: '#3b82f6' }}
+                                onMouseDown={e => e.stopPropagation()}
+                            />
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: '0.65rem', color: '#6b7280', width: 60 }}>Blur ({item.shadowBlur ?? 0}px)</span>
+                            <input
+                                type="range" min={0} max={30} step={1}
+                                value={item.shadowBlur ?? 0}
+                                onChange={e => onPatch({ shadowBlur: Number(e.target.value) })}
+                                style={{ flex: 1, accentColor: '#3b82f6' }}
+                                onMouseDown={e => e.stopPropagation()}
+                            />
+                        </div>
+                    </div>
+                )}
+            </div>
 
             {/* ── Text Box Background ───────────────────────────────────────────── */}
             {item.type === 'text' && (

@@ -391,7 +391,7 @@ def _block_to_component_raw(block: Dict[str, Any], idx: int) -> Dict[str, Any]:
         VALID_CANVAS_TYPES = {
             "rect", "circle", "triangle", "text", "image",
             "diamond", "hexagon", "pentagon", "star",
-            "arrow-right", "arrow-up", "speech-bubble", "banner",
+            "arrow-right", "arrow-up", "speech-bubble", "banner", "line",
         }
 
         serialized_items = []
@@ -418,11 +418,29 @@ def _block_to_component_raw(block: Dict[str, Any], idx: int) -> Dict[str, Any]:
                 # Border/stroke — present on all shape types
                 "strokeColor": str(raw_item.get("strokeColor") or "#111827"),
                 "strokeWidth": _clamp(_safe_float(raw_item.get("strokeWidth"), 0), 0, 32),
+                "borderStyle": str(raw_item.get("borderStyle") or "solid"),
+                "opacity": _clamp(_safe_float(raw_item.get("opacity"), 100), 0, 100),
+                "borderRadius": _clamp(_safe_float(raw_item.get("borderRadius"), 0), 0, 100),
+                "shadowOffsetX": _safe_float(raw_item.get("shadowOffsetX"), 0),
+                "shadowOffsetY": _safe_float(raw_item.get("shadowOffsetY"), 0),
+                "shadowBlur": _safe_float(raw_item.get("shadowBlur"), 0),
+                "shadowColor": str(raw_item.get("shadowColor") or "transparent"),
             }
+
+            if item_type == "line":
+                item.update({
+                    "x1": _clamp(_safe_float(raw_item.get("x1"), 0), 0, 100),
+                    "y1": _clamp(_safe_float(raw_item.get("y1"), 50), 0, 100),
+                    "x2": _clamp(_safe_float(raw_item.get("x2"), 100), 0, 100),
+                    "y2": _clamp(_safe_float(raw_item.get("y2"), 50), 0, 100),
+                    "arrowStart": bool(raw_item.get("arrowStart")),
+                    "arrowEnd": bool(raw_item.get("arrowEnd")),
+                })
 
             if item_type == "text":
                 item.update({
                     "text": str(raw_item.get("text") or ""),
+                    "contentHtml": str(raw_item.get("contentHtml") or ""),
                     "fontSize": _clamp(_safe_float(raw_item.get("fontSize"), 16), 8, 120),
                     "fontFamily": str(raw_item.get("fontFamily") or "inherit"),
                     "fontWeight": str(raw_item.get("fontWeight") or "normal"),
@@ -448,6 +466,7 @@ def _block_to_component_raw(block: Dict[str, Any], idx: int) -> Dict[str, Any]:
             "type": "canvas",
             "id": bid,
             "canvasBg": str(block.get("canvasBg") or "#ffffff"),
+            "aspectRatio": str(block.get("aspectRatio") or "16 / 10"),
             "items": serialized_items,
         }
  
@@ -891,6 +910,10 @@ def generate_manifest(
     media_files: list = None,
     mastery_score: float | int | None = None,
 ) -> str:
+    is_light = _is_primarily_light(course_definition)
+    body_class = "light-theme" if is_light else ""
+    is_light = _is_primarily_light(course_definition)
+    body_class = "light-theme" if is_light else ""
     safe_title = html_module.escape(title)
     safe_id = identifier.replace(" ", "_")
     mastery_score_xml = ""
@@ -947,6 +970,10 @@ def generate_manifest_scorm2004(
     identifier: str = "CourseForge_Course_2004",
     media_files: list = None,
 ) -> str:
+    is_light = _is_primarily_light(course_definition)
+    body_class = "light-theme" if is_light else ""
+    is_light = _is_primarily_light(course_definition)
+    body_class = "light-theme" if is_light else ""
     safe_title = html_module.escape(title)
     safe_id = html_module.escape(identifier.replace(" ", "_"))
 
@@ -1235,7 +1262,13 @@ def _get_fallback_runtime_js() -> str:
   // SLIDE RENDERER
   // ---------------------------------------------------------------------------
   function getContrastColor(hex) {
-    if (!hex || hex[0] !== '#') return '#ffffff';
+    if (!hex) return '#ffffff';
+    if (hex.indexOf('gradient') !== -1) {
+      var matches = hex.match(/#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}/);
+      if (matches) hex = matches[0];
+      else return '#ffffff';
+    }
+    if (hex[0] !== '#') return '#ffffff';
     var r, g, b;
     if (hex.length === 4) {
       r = parseInt(hex[1] + hex[1], 16);
@@ -1263,8 +1296,13 @@ def _get_fallback_runtime_js() -> str:
     if (bg) {
       if (bg.type === 'color' && bg.value) {
         bgVal = bg.value;
-        container.style.backgroundColor = bg.value;
-        container.style.backgroundImage = 'none';
+        if (bg.value.indexOf('gradient') !== -1) {
+          container.style.backgroundImage = bg.value;
+          container.style.backgroundColor = 'transparent';
+        } else {
+          container.style.backgroundColor = bg.value;
+          container.style.backgroundImage = 'none';
+        }
       } else if (bg.type === 'image' && bg.value) {
         container.style.backgroundColor = '#18181b';
         container.style.backgroundImage = 'url("' + bg.value + '")';
@@ -1718,9 +1756,9 @@ def _get_fallback_runtime_js() -> str:
           var canvasWrap = document.createElement('div');
           canvasWrap.style.position = 'relative';
           canvasWrap.style.width = '100%';
-          /* Match the author view 16:10 ratio */
-          canvasWrap.style.aspectRatio = '16 / 10';
+          canvasWrap.style.aspectRatio = comp.aspectRatio || '16 / 10';
           canvasWrap.style.overflow = 'hidden';
+          canvasWrap.style.zIndex = '1';
           canvasWrap.style.borderRadius = '12px';
           canvasWrap.style.background = comp.canvasBg || '#ffffff';
           canvasWrap.style.boxShadow = 'inset 0 0 0 1px rgba(17,24,39,0.06)';
@@ -1735,6 +1773,62 @@ def _get_fallback_runtime_js() -> str:
             'pentagon':      { type: 'polygon', points: '50,3 97,36 79,95 21,95 3,36' },
             'speech-bubble': { type: 'path',    d: 'M10,10 Q10,2 18,2 L82,2 Q90,2 90,10 L90,62 Q90,70 82,70 L38,70 L20,88 L24,70 L18,70 Q10,70 10,62 Z' },
             'banner':        { type: 'path',    d: 'M5,20 L95,20 Q98,50 95,80 L5,80 Q2,50 5,20 Z' },
+          };
+
+          var renderShapeText = function(item, parentEl) {
+            if (!item.text || !item.text.trim()) return;
+
+            var readableTextColor = function(hex) {
+              var r = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex || "");
+              if (!r) return "#111827";
+              var red = parseInt(r[1], 16);
+              var green = parseInt(r[2], 16);
+              var blue = parseInt(r[3], 16);
+              return (red * 0.299 + green * 0.587 + blue * 0.114) > 150 ? "#111827" : "#ffffff";
+            };
+
+            var area = "default";
+            if (item.type === "circle") {
+              area = "circle";
+            } else if (item.type === "triangle") {
+              area = "triangle";
+            } else if (item.type === "arrow-up") {
+              area = "narrow";
+            }
+
+            var insetMap = {
+              default: { width: "78%", height: "52%", top: "50%" },
+              circle: { width: "66%", height: "52%", top: "50%" },
+              triangle: { width: "62%", height: "38%", top: "62%" },
+              narrow: { width: "58%", height: "42%", top: "52%" }
+            };
+
+            var areaStyle = insetMap[area] || insetMap.default;
+
+            var textEl = document.createElement("div");
+            textEl.style.position = "absolute";
+            textEl.style.left = "50%";
+            textEl.style.top = areaStyle.top;
+            textEl.style.transform = "translate(-50%, -50%)";
+            textEl.style.width = areaStyle.width;
+            textEl.style.height = areaStyle.height;
+            textEl.style.display = "flex";
+            textEl.style.alignItems = "center";
+            textEl.style.justifyContent = "center";
+            textEl.style.textAlign = "center";
+            textEl.style.overflow = "hidden";
+            textEl.style.color = readableTextColor(item.color);
+            textEl.style.fontFamily = "'DM Sans', 'Roboto', sans-serif";
+            textEl.style.fontSize = "calc(var(--canvas-scale, 1) * 13px)";
+            textEl.style.fontWeight = "700";
+            textEl.style.lineHeight = "1.2";
+            textEl.style.whiteSpace = "pre-wrap";
+            textEl.style.wordBreak = "break-word";
+            textEl.style.pointerEvents = "none";
+            textEl.style.zIndex = "2";
+            textEl.textContent = item.text;
+
+            parentEl.appendChild(textEl);
           };
 
           var canvasItems = Array.isArray(comp.items) ? comp.items.slice() : [];
@@ -1756,20 +1850,87 @@ def _get_fallback_runtime_js() -> str:
             itemEl.style.transform = 'rotate(' + (canvasItem.rotation || 0) + 'deg)';
             itemEl.style.transformOrigin = '50% 50%';
 
-            if (canvasItem.type === 'rect' || canvasItem.type === 'circle') {
+            var strokeWidth = canvasItem.strokeWidth || 0;
+            var strokeColor = canvasItem.strokeColor || '#111827';
+            var borderStyle = canvasItem.borderStyle || 'solid';
+
+            if (canvasItem.opacity !== undefined) {
+              itemEl.style.opacity = String(canvasItem.opacity / 100);
+            }
+
+            if (canvasItem.shadowColor && canvasItem.shadowColor !== 'transparent') {
+              var shadowStr = (canvasItem.shadowOffsetX || 0) + 'px ' + (canvasItem.shadowOffsetY || 0) + 'px ' + (canvasItem.shadowBlur || 0) + 'px ' + canvasItem.shadowColor;
+              itemEl.style.filter = 'drop-shadow(' + shadowStr + ')';
+            }
+
+            if (canvasItem.type === 'line') {
+              var markerId = 'cf-line-arrow-' + (canvasItem.id || Math.random().toString(36).slice(2));
+              var lineSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+              lineSvg.setAttribute('viewBox', '0 0 100 100');
+              lineSvg.setAttribute('preserveAspectRatio', 'none');
+              lineSvg.setAttribute('width', '100%');
+              lineSvg.setAttribute('height', '100%');
+              lineSvg.style.display = 'block';
+              lineSvg.style.overflow = 'visible';
+
+              if (canvasItem.arrowStart || canvasItem.arrowEnd) {
+                var defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+                var marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+                marker.setAttribute('id', markerId);
+                marker.setAttribute('markerWidth', '8');
+                marker.setAttribute('markerHeight', '8');
+                marker.setAttribute('refX', '7');
+                marker.setAttribute('refY', '4');
+                marker.setAttribute('orient', 'auto-start-reverse');
+                marker.setAttribute('markerUnits', 'strokeWidth');
+                var arrowPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                arrowPath.setAttribute('d', 'M0,0 L8,4 L0,8 Z');
+                arrowPath.setAttribute('fill', strokeColor);
+                marker.appendChild(arrowPath);
+                defs.appendChild(marker);
+                lineSvg.appendChild(defs);
+              }
+
+              var lineEl = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+              lineEl.setAttribute('x1', String(canvasItem.x1 !== undefined ? canvasItem.x1 : 0));
+              lineEl.setAttribute('y1', String(canvasItem.y1 !== undefined ? canvasItem.y1 : 50));
+              lineEl.setAttribute('x2', String(canvasItem.x2 !== undefined ? canvasItem.x2 : 100));
+              lineEl.setAttribute('y2', String(canvasItem.y2 !== undefined ? canvasItem.y2 : 50));
+              lineEl.setAttribute('stroke', strokeColor);
+              lineEl.setAttribute('stroke-width', String(strokeWidth || 1.5));
+              lineEl.setAttribute('vector-effect', 'non-scaling-stroke');
+              if (borderStyle === 'dashed') {
+                lineEl.setAttribute('stroke-dasharray', '5,5');
+              } else if (borderStyle === 'dotted') {
+                lineEl.setAttribute('stroke-dasharray', '2,2');
+              }
+              if (canvasItem.arrowEnd) lineEl.setAttribute('marker-end', 'url(#' + markerId + ')');
+              if (canvasItem.arrowStart) lineEl.setAttribute('marker-start', 'url(#' + markerId + ')');
+              lineSvg.appendChild(lineEl);
+              itemEl.appendChild(lineSvg);
+
+            } else if (canvasItem.type === 'rect' || canvasItem.type === 'circle') {
               var shape = document.createElement('div');
               shape.style.width = '100%';
               shape.style.height = '100%';
               shape.style.background = canvasItem.color || '#3b82f6';
-              shape.style.borderRadius = canvasItem.type === 'circle' ? '50%' : '4px';
-              shape.style.boxShadow = '0 4px 10px rgba(17, 24, 39, 0.15), 0 1px 4px rgba(17, 24, 39, 0.08)';
-              if ((canvasItem.strokeWidth || 0) > 0) {
-                shape.style.border = canvasItem.strokeWidth + 'px solid ' + (canvasItem.strokeColor || '#111827');
+              
+              var borderRadiusVal = '4px';
+              if (canvasItem.type === 'circle') {
+                borderRadiusVal = '50%';
+              } else if (canvasItem.borderRadius !== undefined) {
+                borderRadiusVal = canvasItem.borderRadius + '%';
+              }
+              shape.style.borderRadius = borderRadiusVal;
+
+              if (strokeWidth > 0) {
+                shape.style.border = strokeWidth + 'px ' + borderStyle + ' ' + strokeColor;
               } else {
                 shape.style.border = '1px solid rgba(17, 24, 39, 0.08)';
               }
               shape.style.boxSizing = 'border-box';
               itemEl.appendChild(shape);
+              renderShapeText(canvasItem, itemEl);
 
             } else if (canvasItem.type === 'triangle' || SHAPE_PATHS[canvasItem.type]) {
               /* Generic SVG renderer for triangle + all extended shapes */
@@ -1783,42 +1944,43 @@ def _get_fallback_runtime_js() -> str:
               svg.setAttribute('width', '100%');
               svg.setAttribute('height', '100%');
               svg.style.display = 'block';
-              svg.style.filter = 'drop-shadow(0px 4px 6px rgba(17,24,39,0.12))';
 
-              var hasStroke = (canvasItem.strokeWidth || 0) > 0;
-              var strokeColor = canvasItem.strokeColor || '#111827';
-              var strokeWidth = String(canvasItem.strokeWidth || 0);
+              var hasStroke = strokeWidth > 0;
+
+              var applyStroke = function(el) {
+                if (hasStroke) {
+                  el.setAttribute('stroke', strokeColor);
+                  el.setAttribute('stroke-width', strokeWidth);
+                  el.setAttribute('vector-effect', 'non-scaling-stroke');
+                  if (borderStyle === 'dashed') {
+                    el.setAttribute('stroke-dasharray', '5,5');
+                  } else if (borderStyle === 'dotted') {
+                    el.setAttribute('stroke-dasharray', '2,2');
+                  }
+                } else {
+                  el.setAttribute('stroke', 'none');
+                }
+              };
 
               if (shapeDef.type === 'polygon') {
                 var polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
                 polygon.setAttribute('points', shapeDef.points);
                 polygon.setAttribute('fill', canvasItem.color || '#3b82f6');
-                if (hasStroke) {
-                  polygon.setAttribute('stroke', strokeColor);
-                  polygon.setAttribute('stroke-width', strokeWidth);
-                  polygon.setAttribute('vector-effect', 'non-scaling-stroke');
-                } else {
-                  polygon.setAttribute('stroke', 'none');
-                }
+                applyStroke(polygon);
                 svg.appendChild(polygon);
               } else {
                 var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
                 path.setAttribute('d', shapeDef.d);
                 path.setAttribute('fill', canvasItem.color || '#3b82f6');
-                if (hasStroke) {
-                  path.setAttribute('stroke', strokeColor);
-                  path.setAttribute('stroke-width', strokeWidth);
-                  path.setAttribute('vector-effect', 'non-scaling-stroke');
-                } else {
-                  path.setAttribute('stroke', 'none');
-                }
+                applyStroke(path);
                 svg.appendChild(path);
               }
               itemEl.appendChild(svg);
+              renderShapeText(canvasItem, itemEl);
 
             } else if (canvasItem.type === 'text') {
-              itemEl.style.height = 'auto';
-              itemEl.style.paddingTop = '22px';
+              itemEl.style.height = (canvasItem.h || 20) + '%';
+              itemEl.style.paddingTop = '0px';
 
               /* Text box background */
               var boxOpacity = canvasItem.boxBgOpacity || 0;
@@ -1832,9 +1994,13 @@ def _get_fallback_runtime_js() -> str:
                 itemEl.style.borderRadius = (canvasItem.boxBorderRadius || 4) + 'px';
               }
 
+              if (strokeWidth > 0) {
+                itemEl.style.border = strokeWidth + 'px ' + borderStyle + ' ' + strokeColor;
+              }
+
               var textEl = document.createElement('div');
               textEl.style.width = '100%';
-              textEl.style.height = 'auto';
+              textEl.style.minHeight = '100%';
               textEl.style.color = canvasItem.color || '#111827';
               textEl.style.fontSize = (canvasItem.fontSize || 16) + 'px';
               textEl.style.fontFamily = canvasItem.fontFamily || 'inherit';
@@ -1846,11 +2012,27 @@ def _get_fallback_runtime_js() -> str:
               textEl.style.letterSpacing = (canvasItem.letterSpacing || 0) + 'px';
               textEl.style.whiteSpace = 'pre-wrap';
               textEl.style.wordBreak = 'break-word';
+              textEl.style.overflow = 'visible';
               textEl.style.background = 'transparent';
               textEl.style.border = 'none';
               textEl.style.padding = '0 6px';
               textEl.style.margin = '0';
-              textEl.textContent = canvasItem.text || '';
+              if (canvasItem.contentHtml) {
+                textEl.innerHTML = canvasItem.contentHtml;
+                textEl.querySelectorAll('p').forEach(function(paragraph) {
+                  paragraph.style.margin = paragraph.style.margin || '0';
+                });
+                textEl.querySelectorAll('ul, ol').forEach(function(list) {
+                  list.style.whiteSpace = 'normal';
+                  list.style.marginTop = list.style.marginTop || '0';
+                  list.style.marginBottom = list.style.marginBottom || '6px';
+                });
+                textEl.querySelectorAll('li').forEach(function(listItem) {
+                  listItem.style.display = 'list-item';
+                });
+              } else {
+                textEl.textContent = canvasItem.text || '';
+              }
               itemEl.appendChild(textEl);
 
             } else if (canvasItem.type === 'image') {
@@ -3008,6 +3190,47 @@ def _get_fallback_runtime_js() -> str:
 
  
  
+
+def _is_primarily_light(course_def: Dict[str, Any]) -> bool:
+    """Analyze slide backgrounds to determine if course is light themed."""
+    try:
+        def is_light_color(hex_str: str) -> bool:
+            if not hex_str:
+                return False
+            hex_str = hex_str.strip().lower()
+            if "gradient" in hex_str:
+                import re
+                matches = re.findall(r"#[0-9a-f]{6}|#[0-9a-f]{3}", hex_str)
+                if matches:
+                    hex_str = matches[0]
+                else:
+                    return False
+            if hex_str.startswith("#"):
+                hex_str = hex_str[1:]
+            if len(hex_str) == 3:
+                hex_str = "".join([c*2 for c in hex_str])
+            if len(hex_str) == 6:
+                try:
+                    r = int(hex_str[0:2], 16)
+                    g = int(hex_str[2:4], 16)
+                    b = int(hex_str[4:6], 16)
+                    return (0.299 * r + 0.587 * g + 0.114 * b) > 160
+                except Exception:
+                    pass
+            return False
+
+        light_slides = 0
+        slides = course_def.get("slides", [])
+        for slide in slides:
+            bg = slide.get("background")
+            if bg and bg.get("type") == "color" and bg.get("value"):
+                if is_light_color(bg["value"]):
+                    light_slides += 1
+        return (light_slides > len(slides) / 2) if slides else False
+    except Exception:
+        return False
+
+
 def generate_runtime_html(
     title: str,
     course_definition: Dict[str, Any],
@@ -3019,6 +3242,10 @@ def generate_runtime_html(
     offline_shim: bool = False,
 ) -> str:
     """Generate the complete runtime HTML page."""
+    is_light = _is_primarily_light(course_definition)
+    body_class = "light-theme" if is_light else ""
+    is_light = _is_primarily_light(course_definition)
+    body_class = "light-theme" if is_light else ""
     safe_title = html_module.escape(title)
     course_json = json.dumps(course_definition, separators=(",", ":"))
     runtime_js = _get_runtime_js()
@@ -3071,7 +3298,7 @@ def generate_runtime_html(
 {_get_runtime_css()}
 </style>
 </head>
-<body>
+<body class="{body_class}">
   <div class="cf-rt-layout">
     <!-- Slide Container -->
     <main class="cf-rt-main">
@@ -3164,10 +3391,32 @@ def _get_runtime_css() -> str:
     return """
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
  
+:root {
+  --bg-main: #111112;
+  --bg-container: #18181b;
+  --border-color: #2d2d34;
+  --border-divider: #27272a;
+  --text-primary: #e4e4e7;
+  --text-muted: #71717a;
+  --bg-sidebar: #18181b;
+  --sidebar-item-hover: #27272a;
+}
+ 
+body.light-theme {
+  --bg-main: #f3f4f6;
+  --bg-container: #ffffff;
+  --border-color: #e5e7eb;
+  --border-divider: #f3f4f6;
+  --text-primary: #111827;
+  --text-muted: #6b7280;
+  --bg-sidebar: #ffffff;
+  --sidebar-item-hover: #f3f4f6;
+}
+
 body {
   font-family: 'Roboto', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background: #111112;
-  color: #e4e4e7;
+  background: var(--bg-main);
+  color: var(--text-primary);
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -3182,16 +3431,16 @@ body {
 /* Header */
 .cf-rt-header {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 16px 32px; background: #18181b; border-bottom: 1px solid #27272a;
+  padding: 16px 32px; background: var(--bg-container); border-bottom: 1px solid var(--border-divider);
   margin-top: 3px;
 }
 .cf-rt-header-title {
-  font-size: 16px; font-weight: 600; color: #fafafa;
+  font-size: 16px; font-weight: 600; color: var(--text-primary);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .cf-rt-header-counter {
-  font-size: 13px; color: #71717a; font-weight: 500;
-  background: #27272a; padding: 4px 12px; border-radius: 20px;
+  font-size: 13px; color: var(--text-muted); font-weight: 500;
+  background: var(--sidebar-item-hover); padding: 4px 12px; border-radius: 20px;
 }
  
 /* Main */
@@ -3201,7 +3450,7 @@ body {
 }
 .cf-rt-slide-container {
   width: 100%; max-width: 1100px;
-  background: #18181b; border: 1px solid #2d2d34;
+  background: var(--bg-container); border: 1px solid var(--border-color);
   border-radius: 16px; padding: 24px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
   min-height: 400px;
@@ -3281,7 +3530,7 @@ h4.cf-rt-heading, h5.cf-rt-heading, h6.cf-rt-heading { font-size: 1rem; font-wei
 }
 .cf-rt-quiz-option:hover { border-color: #ef4444; background: #1e1e24; }
 .cf-rt-quiz-option input[type="radio"], .cf-rt-quiz-option input[type="checkbox"] { accent-color: #ef4444; width: 16px; height: 16px; }
-.cf-rt-quiz-option-text { font-size: 14px; color: #e4e4e7; }
+.cf-rt-quiz-option-text { font-size: 14px; color: var(--text-primary); }
 .cf-rt-quiz-submit {
   background: linear-gradient(135deg, #8b1a1a, #c0392b);
   color: #fff; border: none; border-radius: 8px;
@@ -3459,7 +3708,7 @@ h4.cf-rt-heading, h5.cf-rt-heading, h6.cf-rt-heading { font-size: 1rem; font-wei
   width: 320px;
   min-width: 320px;
   background: #2a2a2e;
-  color: #e4e4e7;
+  color: var(--text-primary);
   border-left: 1px solid #3f3f46;
   display: flex;
   flex-direction: column;
@@ -3736,6 +3985,19 @@ h4.cf-rt-heading, h5.cf-rt-heading, h6.cf-rt-heading { font-size: 1rem; font-wei
   background: #2e2a24;
   color: #f5f5f4;
   border-color: #78716c;
+}
+
+/* 2D Platformer Fullscreen / Full-slide CSS Override */
+.cf-rt-game-fullslide {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  z-index: 9999 !important;
+  border-radius: 0 !important;
 }
 """
  

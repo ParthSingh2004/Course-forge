@@ -2158,6 +2158,24 @@ def _extract_media_from_course(course_def: Dict[str, Any], media_files: Dict[str
                             pass
                     continue
 
+                # ── Game Quiz: extract avatar, gameBackground, boxIcon
+                if ctype == "game_quiz":
+                    for asset_key in ("avatar", "gameBackground", "boxIcon"):
+                        val = comp.get(asset_key)
+                        if val and isinstance(val, str) and val.startswith("data:"):
+                            media_counter += 1
+                            match = re.match(r"data:([\w/+.-]+);base64,(.*)", val, re.DOTALL)
+                            if match:
+                                mime, b64_data = match.group(1), match.group(2)
+                                ext = _mime_to_ext(mime)
+                                fname = f"media/game_{asset_key}_{media_counter}.{ext}"
+                                try:
+                                    media_files[fname] = base64.b64decode(b64_data)
+                                    comp[asset_key] = fname
+                                except Exception:
+                                    pass
+                    continue
+
                 # ── Columns: walk sub-blocks and extract nested images
                 if ctype == "columns":
                     for col in comp.get("columns", []):

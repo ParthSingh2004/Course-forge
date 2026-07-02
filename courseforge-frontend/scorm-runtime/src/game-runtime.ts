@@ -18,6 +18,16 @@ export function initKaboomGame(
       const s = document.createElement("script");
       s.src = "https://unpkg.com/kaboom@3000.1.17/dist/kaboom.js";
       s.onload = runGame;
+      s.onerror = () => {
+        const canvasEl = document.getElementById(canvasId);
+        if (canvasEl && canvasEl.parentElement) {
+          const errMsg = document.createElement("div");
+          errMsg.style.cssText = "color:#ef4444;padding:40px 20px;text-align:center;font-family:system-ui,sans-serif;background:#0f172a;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;box-sizing:border-box;";
+          errMsg.innerHTML = "<div style='font-size:24px;margin-bottom:8px;'>🎮</div><strong>Failed to load game engine (Kaboom.js).</strong><span style='font-size:13px;color:#94a3b8;margin-top:8px;'>Ensure you are online or check your connection to unpkg.com.</span>";
+          canvasEl.style.display = "none";
+          canvasEl.parentElement.appendChild(errMsg);
+        }
+      };
       document.head.appendChild(s);
     }
   }
@@ -684,5 +694,67 @@ export function initKaboomGame(
     k.go("main");
   }
 
-  setTimeout(loadKaboomAndRun, 100);
+  // Setup overlay/start screen
+  overlay.style.display = "flex";
+  overlay.style.flexDirection = "column";
+  overlay.style.justifyContent = "center";
+  overlay.style.alignItems = "center";
+  overlay.style.position = "absolute";
+  overlay.style.top = "0";
+  overlay.style.left = "0";
+  overlay.style.width = "100%";
+  overlay.style.height = "100%";
+  overlay.style.background = "rgba(15, 23, 42, 0.95)";
+  overlay.style.color = "#f8fafc";
+  overlay.style.fontFamily = "system-ui, sans-serif";
+  overlay.style.padding = "20px";
+  overlay.style.boxSizing = "border-box";
+  overlay.style.textAlign = "center";
+  overlay.style.zIndex = "10";
+
+  overlay.innerHTML = `
+    <div style="max-width: 500px; display: flex; flex-direction: column; align-items: center; gap: 16px;">
+      <div style="font-size: 48px; filter: drop-shadow(0 0 8px rgba(251,191,36,0.3));">🎮</div>
+      <h2 style="font-size: 24px; margin: 0; color: #fbbf24; font-weight: 700; letter-spacing: 0.05em;">2D PLATFORMER QUIZ</h2>
+      <p style="font-size: 14px; color: #94a3b8; line-height: 1.6; margin: 0;">
+        Use <b>Arrow Keys</b> or <b>A/D</b> to move left/right.<br>
+        Press <b>Spacebar</b> or <b>W</b> to jump.<br>
+        Jump and hit the answer blocks from below to answer!
+      </p>
+      <button id="start-game-btn" style="
+        margin-top: 8px;
+        background: linear-gradient(135deg, #fbbf24, #d97706);
+        color: #0f172a;
+        border: none;
+        border-radius: 8px;
+        padding: 12px 28px;
+        font-size: 16px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.2s;
+        box-shadow: 0 4px 14px rgba(217, 119, 6, 0.4);
+      ">START GAME</button>
+    </div>
+  `;
+
+  const startBtn = overlay.querySelector("#start-game-btn") as HTMLButtonElement;
+  if (startBtn) {
+    startBtn.addEventListener("mouseenter", () => {
+      startBtn.style.transform = "scale(1.05)";
+      startBtn.style.boxShadow = "0 6px 20px rgba(217, 119, 6, 0.6)";
+    });
+    startBtn.addEventListener("mouseleave", () => {
+      startBtn.style.transform = "scale(1)";
+      startBtn.style.boxShadow = "0 4px 14px rgba(217, 119, 6, 0.4)";
+    });
+
+    startBtn.addEventListener("click", () => {
+      // Toggle fullscreen/maximize
+      onMinimizeToggle();
+      // Hide overlay
+      overlay.style.display = "none";
+      // Load and run the game
+      setTimeout(loadKaboomAndRun, 100);
+    });
+  }
 }

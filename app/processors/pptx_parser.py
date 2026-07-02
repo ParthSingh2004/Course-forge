@@ -20,15 +20,23 @@ def _uid(prefix="el"):
 
 
 def _compress_image(image_blob: bytes):
-    """Compress to JPEG ≤ 1280×720 for reasonable SCORM package sizes."""
+    """Compress image, preserving transparency (PNG) or using JPEG for opaque images."""
     try:
         with Image.open(io.BytesIO(image_blob)) as img:
-            if img.mode in ("RGBA", "P"):
-                img = img.convert("RGB")
+            has_alpha = False
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                has_alpha = True
+                
             img.thumbnail((1280, 720), Image.Resampling.LANCZOS)
             out = io.BytesIO()
-            img.save(out, format="JPEG", quality=75)
-            return out.getvalue(), "image/jpeg"
+            if has_alpha:
+                # Save as PNG to preserve transparency
+                img.save(out, format="PNG")
+                return out.getvalue(), "image/png"
+            else:
+                # Save as JPEG for opaque images
+                img.save(out, format="JPEG", quality=75)
+                return out.getvalue(), "image/jpeg"
     except Exception:
         return image_blob, "image/png"
 
@@ -262,8 +270,8 @@ def _xml_element(obj):
 
 def _apply_color_transforms(hex_color: str, scheme_el) -> str:
     """
-    Apply lum/shade/tint modifiers from a <a:schemeClr> element to the
-    resolved hex color.  Returns the transformed hex string.
+    Apply lum/shade/tint/alpha modifiers from a <a:schemeClr> element to the
+    resolved hex color.  Returns the transformed hex string or rgba string.
     """
     if not hex_color or len(hex_color) != 7:
         return hex_color
@@ -271,6 +279,7 @@ def _apply_color_transforms(hex_color: str, scheme_el) -> str:
         r = int(hex_color[1:3], 16) / 255.0
         g = int(hex_color[3:5], 16) / 255.0
         b = int(hex_color[5:7], 16) / 255.0
+        alpha_val = 1.0
 
         for child in scheme_el:
             local = child.tag.split('}')[-1]
@@ -290,10 +299,15 @@ def _apply_color_transforms(hex_color: str, scheme_el) -> str:
                 r = r + (1.0 - r) * val
                 g = g + (1.0 - g) * val
                 b = b + (1.0 - b) * val
+            elif local == "alpha":
+                alpha_val = val
 
         r = max(0, min(1, r))
         g = max(0, min(1, g))
         b = max(0, min(1, b))
+        
+        if alpha_val < 1.0:
+            return f"rgba({int(r*255)}, {int(g*255)}, {int(b*255)}, {round(alpha_val, 4)})"
         return f"#{int(r*255):02x}{int(g*255):02x}{int(b*255):02x}"
     except Exception:
         return hex_color
@@ -400,6 +414,386 @@ def _emu_to_pct(val, total) -> float:
         return round(val / total * 100, 2)
     except Exception:
         return 0.0
+
+
+def _shape_metric(shape, metric: str):
+    """Return group-adjusted shape geometry when a flattened group supplied it."""
+    override = getattr(shape, f"_cf_abs_{metric}", None)
+    if override is not None:
+        return override
+    return getattr(shape, metric)
+
+
+def _shape_left(shape):
+    return _shape_metric(shape, "left")
+
+
+def _shape_top(shape):
+    return _shape_metric(shape, "top")
+
+
+def _shape_width(shape):
+    return _shape_metric(shape, "width")
+
+
+def _shape_height(shape):
+    return _shape_metric(shape, "height")
+
+
+def _read_xfrm_box(xfrm):
+    if xfrm is None:
+        return None
+    off = xfrm.find(qn("a:off"))
+    ext = xfrm.find(qn("a:ext"))
+    if off is None or ext is None:
+        return None
+    try:
+        return {
+            "x": int(off.get("x", "0")),
+            "y": int(off.get("y", "0")),
+            "cx": int(ext.get("cx", "0")),
+            "cy": int(ext.get("cy", "0")),
+        }
+    except Exception:
+        return None
+
+
+def _read_group_transform(group_shape):
+    try:
+        grp_sp_pr = group_shape._element.find(qn("p:grpSpPr"))
+        xfrm = grp_sp_pr.find(qn("a:xfrm")) if grp_sp_pr is not None else None
+        if xfrm is None:
+            return None
+
+        outer = _read_xfrm_box(xfrm)
+        ch_off = xfrm.find(qn("a:chOff"))
+        ch_ext = xfrm.find(qn("a:chExt"))
+        if outer is None or ch_off is None or ch_ext is None:
+            return None
+
+        return {
+            **outer,
+            "ch_x": int(ch_off.get("x", "0")),
+            "ch_y": int(ch_off.get("y", "0")),
+            "ch_cx": int(ch_ext.get("cx", "0")) or outer["cx"],
+            "ch_cy": int(ch_ext.get("cy", "0")) or outer["cy"],
+        }
+    except Exception:
+        return None
+
+
+def _apply_group_transform_box(box, group_transform):
+    if not group_transform:
+        return box
+    scale_x = group_transform["cx"] / group_transform["ch_cx"] if group_transform["ch_cx"] else 1
+    scale_y = group_transform["cy"] / group_transform["ch_cy"] if group_transform["ch_cy"] else 1
+    return {
+        "left": group_transform["x"] + (box["left"] - group_transform["ch_x"]) * scale_x,
+        "top": group_transform["y"] + (box["top"] - group_transform["ch_y"]) * scale_y,
+        "width": box["width"] * scale_x,
+        "height": box["height"] * scale_y,
+    }
+
+
+import math
+
+def _extract_shape_rotation(shape) -> float:
+    try:
+        if hasattr(shape, "rotation") and shape.rotation is not None:
+            rot = float(shape.rotation)
+            return round((rot % 360 + 360) % 360, 2)
+    except Exception:
+        pass
+    return 0.0
+
+
+def _extract_paragraph_alignment(paragraph) -> str:
+    try:
+        align = paragraph.alignment
+        if align is not None:
+            align_val = int(align)
+            if align_val == 2:  # CENTER
+                return "center"
+            elif align_val == 3:  # RIGHT
+                return "right"
+            elif align_val == 4:  # JUSTIFY
+                return "justify"
+    except Exception:
+        pass
+    return "left"
+
+
+def _extract_paragraph_line_spacing(paragraph, font_size_px=16) -> float:
+    try:
+        ls = paragraph.line_spacing
+        if ls is not None:
+            if isinstance(ls, float):
+                return round(ls, 2)
+            if hasattr(ls, "pt"):
+                pt = ls.pt
+                if pt > 0 and font_size_px > 0:
+                    font_size_pt = font_size_px / 1.333
+                    return round(pt / font_size_pt, 2)
+    except Exception:
+        pass
+    return 1.5
+
+
+def _extract_run_font_family(run, paragraph=None) -> str:
+    try:
+        if run.font.name:
+            return run.font.name
+    except Exception:
+        pass
+    return "inherit"
+
+
+def _extract_run_char_spacing(run) -> float:
+    try:
+        rPr = run._r.find(qn("a:rPr"))
+        if rPr is not None:
+            spc = rPr.find(qn("a:spc"))
+            if spc is not None:
+                val = spc.get("val")
+                if val is not None:
+                    return round(float(val) / 100.0, 2)
+    except Exception:
+        pass
+    return 0.0
+
+
+def _extract_run_baseline(run) -> str | None:
+    try:
+        rPr = run._r.find(qn("a:rPr"))
+        if rPr is not None:
+            baseline = rPr.get("baseline")
+            if baseline is not None:
+                val = int(baseline)
+                if val > 0:
+                    return "super"
+                elif val < 0:
+                    return "sub"
+    except Exception:
+        pass
+    return None
+
+
+def _extract_shape_border(shape, theme_map=None, color_map=None) -> dict:
+    border = {
+        "strokeColor": "#111827",
+        "strokeWidth": 0,
+        "borderStyle": "solid"
+    }
+    try:
+        if hasattr(shape, "line") and shape.line is not None:
+            line = shape.line
+            if line.width:
+                border["strokeWidth"] = round(float(line.width) / 12700 * 1.333, 1)
+            else:
+                border["strokeWidth"] = 0
+            
+            if border["strokeWidth"] > 0:
+                if line.color and hasattr(line.color, "type") and line.color.type is not None:
+                    try:
+                        border["strokeColor"] = _rgb_to_hex(line.color.rgb)
+                    except Exception:
+                        pass
+                
+                if not border["strokeColor"] or border["strokeColor"] == "":
+                    try:
+                        spPr = shape._element.spPr
+                        ln = spPr.find(qn("a:ln"))
+                        if ln is not None:
+                            solidFill = ln.find(qn("a:solidFill"))
+                            if solidFill is not None:
+                                hex_col = _extract_hex_from_color_choice(solidFill, theme_map, color_map)
+                                if hex_col:
+                                    border["strokeColor"] = hex_col
+                    except Exception:
+                        pass
+            
+            try:
+                spPr = shape._element.spPr
+                ln = spPr.find(qn("a:ln"))
+                if ln is not None:
+                    prstDash = ln.find(qn("a:prstDash"))
+                    if prstDash is not None:
+                        val = prstDash.get("val")
+                        if val in ("dot", "sysDot"):
+                            border["borderStyle"] = "dotted"
+                        elif val in ("dash", "lgDash", "dashDot", "lgDashDot", "sysDash", "sysDashDot"):
+                            border["borderStyle"] = "dashed"
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return border
+
+
+def _extract_line_arrow_flags(shape) -> dict:
+    arrows = {"arrowStart": False, "arrowEnd": False}
+    try:
+        sp_pr = shape._element.find(qn("p:spPr"))
+        ln = sp_pr.find(qn("a:ln")) if sp_pr is not None else None
+        if ln is None:
+            return arrows
+        head = ln.find(qn("a:headEnd"))
+        tail = ln.find(qn("a:tailEnd"))
+        if head is not None and (head.get("type") or "none") != "none":
+            arrows["arrowEnd"] = True
+        if tail is not None and (tail.get("type") or "none") != "none":
+            arrows["arrowStart"] = True
+    except Exception:
+        pass
+    return arrows
+
+
+def _extract_line_points(shape) -> dict:
+    try:
+        width = abs(float(_shape_width(shape)))
+        height = abs(float(_shape_height(shape)))
+        if width <= 1 or height <= 1:
+            return {"x1": 0, "y1": 50, "x2": 100, "y2": 50}
+
+        xfrm = shape._element.find(f".//{qn('a:xfrm')}")
+        flip_h = xfrm is not None and (xfrm.get("flipH") or "").lower() in ("1", "true")
+        flip_v = xfrm is not None and (xfrm.get("flipV") or "").lower() in ("1", "true")
+        return {
+            "x1": 100 if flip_h else 0,
+            "y1": 100 if flip_v else 0,
+            "x2": 0 if flip_h else 100,
+            "y2": 0 if flip_v else 100,
+        }
+    except Exception:
+        return {"x1": 0, "y1": 50, "x2": 100, "y2": 50}
+
+
+def _is_line_shape(shape) -> bool:
+    try:
+        if shape.shape_type == MSO_SHAPE_TYPE.LINE:
+            return True
+    except Exception:
+        pass
+    try:
+        prst_geom = shape._element.find(f".//{qn('a:prstGeom')}")
+        if prst_geom is not None and (prst_geom.get("prst") or "").lower() in ("line", "straightconnector1"):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _extract_shape_shadow(shape, theme_map=None, color_map=None) -> dict:
+    shadow = {
+        "shadowOffsetX": 0.0,
+        "shadowOffsetY": 0.0,
+        "shadowBlur": 0.0,
+        "shadowColor": "transparent"
+    }
+    try:
+        spPr = shape._element.find(qn("p:spPr"))
+        if spPr is None:
+            spPr = shape._element.spPr
+        if spPr is not None:
+            effectLst = spPr.find(qn("a:effectLst"))
+            if effectLst is not None:
+                outerShdw = effectLst.find(qn("a:outerShdw"))
+                if outerShdw is not None:
+                    blur = 0.0
+                    if outerShdw.get("blurRad") is not None:
+                        blur = float(outerShdw.get("blurRad")) / 12700 * 1.333
+                    
+                    dist = 0.0
+                    if outerShdw.get("dist") is not None:
+                        dist = float(outerShdw.get("dist")) / 12700 * 1.333
+                        
+                    direction_val = 0.0
+                    if outerShdw.get("dir") is not None:
+                        direction_val = float(outerShdw.get("dir")) / 60000.0
+                        
+                    rad = math.radians(direction_val)
+                    x_off = round(dist * math.cos(rad), 1)
+                    y_off = round(dist * math.sin(rad), 1)
+                    
+                    color = "#111827"
+                    resolved_color = _extract_hex_from_color_choice(outerShdw, theme_map, color_map)
+                    if resolved_color:
+                        color = resolved_color
+                        
+                    alpha = 1.0
+                    try:
+                        for child in outerShdw:
+                            alpha_elem = child.find(qn("a:alpha"))
+                            if alpha_elem is not None:
+                                val = alpha_elem.get("val")
+                                if val:
+                                    alpha = float(val) / 100000.0
+                                    break
+                    except Exception:
+                        pass
+                        
+                    if alpha < 1.0 and color.startswith("#"):
+                        hex_val = color.replace("#", "")
+                        r = int(hex_val[0:2], 16)
+                        g = int(hex_val[2:4], 16)
+                        b = int(hex_val[4:6], 16)
+                        color = f"rgba({r},{g},{b},{alpha:.2f})"
+                        
+                    shadow = {
+                        "shadowOffsetX": x_off,
+                        "shadowOffsetY": y_off,
+                        "shadowBlur": round(blur, 1),
+                        "shadowColor": color
+                    }
+    except Exception:
+        pass
+    return shadow
+
+
+def _extract_shape_opacity(shape) -> int:
+    try:
+        spPr = shape._element.find(qn("p:spPr"))
+        if spPr is None:
+            spPr = shape._element.spPr
+        if spPr is not None:
+            solidFill = spPr.find(qn("a:solidFill"))
+            if solidFill is not None:
+                for child in solidFill:
+                    alpha = child.find(qn("a:alpha"))
+                    if alpha is not None:
+                        val = alpha.get("val")
+                        if val is not None:
+                            return int(round(float(val) / 1000.0))
+                alpha = solidFill.find(qn("a:alpha"))
+                if alpha is not None:
+                    val = alpha.get("val")
+                    if val is not None:
+                        return int(round(float(val) / 1000.0))
+    except Exception:
+        pass
+    return 100
+
+
+def _extract_shape_border_radius(shape) -> int:
+    try:
+        if hasattr(shape, "auto_shape_type") and shape.auto_shape_type == MSO_SHAPE.ROUNDED_RECTANGLE:
+            spPr = shape._element.spPr
+            prstGeom = spPr.find(qn("a:prstGeom"))
+            if prstGeom is not None:
+                avLst = prstGeom.find(qn("a:avLst"))
+                if avLst is not None:
+                    gd = avLst.find(qn("a:gd"))
+                    if gd is not None and gd.get("name") == "adj":
+                        val = gd.get("fmla")
+                        if val and val.startswith("val "):
+                            adj_val = int(val.split(" ")[-1])
+                            pct = round(adj_val / 1000.0)
+                            return pct
+            return 12
+    except Exception:
+        pass
+    return 0
+
 
 
 # ── Rich text extraction ─────────────────────────────────────────────────────
@@ -586,7 +980,7 @@ def _extract_run_hex_color(run, para, shape, slide, theme_map=None, color_map=No
 
 
 def _para_to_html(para, shape, slide, theme_map=None, color_map=None) -> str:
-    """Convert a pptx paragraph to inline HTML, preserving basic formatting."""
+    """Convert a pptx paragraph to inline HTML, preserving rich formatting."""
     parts = []
     for run in para.runs:
         text = run.text
@@ -603,28 +997,138 @@ def _para_to_html(para, shape, slide, theme_map=None, color_map=None) -> str:
                 style_parts.append("font-style:italic")
         except Exception:
             pass
+            
+        decorations = []
         try:
             if run.font.underline:
-                style_parts.append("text-decoration:underline")
+                decorations.append("underline")
         except Exception:
             pass
+        try:
+            if run.font.strikethrough:
+                decorations.append("line-through")
+        except Exception:
+            pass
+        if decorations:
+            style_parts.append(f"text-decoration:{' '.join(decorations)}")
+
         try:
             size = run.font.size
             if size:
-                style_parts.append(f"font-size:{int(size / 12700)}px")
+                style_parts.append(f"font-size:calc(var(--canvas-scale, 1) * {round(size / 12700 * 1.333, 1)}px)")
         except Exception:
             pass
+            
+        font_family = _extract_run_font_family(run, para)
+        if font_family != "inherit":
+            style_parts.append(f"font-family:{font_family}")
+
+        char_spacing = _extract_run_char_spacing(run)
+        if char_spacing > 0:
+            style_parts.append(f"letter-spacing:{char_spacing}pt")
+
         hex_color = _extract_run_hex_color(run, para, shape, slide, theme_map, color_map)
         if hex_color:
             style_parts.append(f"color:{hex_color}")
 
         escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        
         if style_parts:
-            parts.append(f'<span style="{"; ".join(style_parts)}">{escaped}</span>')
+            run_html = f'<span style="{"; ".join(style_parts)}">{escaped}</span>'
         else:
-            parts.append(escaped)
+            run_html = escaped
+            
+        baseline = _extract_run_baseline(run)
+        if baseline == "super":
+            run_html = f"<sup>{run_html}</sup>"
+        elif baseline == "sub":
+            run_html = f"<sub>{run_html}</sub>"
+            
+        href = None
+        try:
+            if run.hyperlink and run.hyperlink.address:
+                href = run.hyperlink.address
+        except Exception:
+            pass
+            
+        if href:
+            run_html = f'<a href="{href}" target="_blank" style="color: #3b82f6; text-decoration: underline;">{run_html}</a>'
+            
+        parts.append(run_html)
+
+    if not parts:
+        try:
+            raw_text = "".join(t_el.text or "" for t_el in para._p.findall(f".//{qn('a:t')}"))
+            if raw_text:
+                return raw_text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        except Exception:
+            pass
 
     return "".join(parts)
+
+
+def _paragraph_html_style(para, font_size=16) -> str:
+    align = _extract_paragraph_alignment(para)
+    line_spacing = _extract_paragraph_line_spacing(para, font_size)
+    styles = ["margin:0"]
+    if align != "left":
+        styles.append(f"text-align:{align}")
+    if line_spacing != 1.5:
+        styles.append(f"line-height:{line_spacing}")
+    return f' style="{";".join(styles)}"' if styles else ""
+
+
+def _paragraph_font_size_px(para) -> int:
+    for run in para.runs:
+        try:
+            if run.font.size:
+                return int(run.font.size / 12700 * 1.333)
+        except Exception:
+            pass
+    return 16
+
+
+def _text_frame_to_html(tf, shape, slide, theme_map=None, color_map=None) -> str:
+    """Convert an entire TextFrame to HTML, preserving rich text and PPTX list semantics."""
+    paragraphs_html = []
+    open_list = None
+
+    def close_list():
+        nonlocal open_list
+        if open_list:
+            paragraphs_html.append(f"</{open_list}>")
+            open_list = None
+
+    for p in tf.paragraphs:
+        if not p.text.strip():
+            close_list()
+            paragraphs_html.append('<p style="margin:0">&nbsp;</p>')
+            continue
+
+        is_numbered = _is_numbered_list(p)
+        is_bullet = _is_bullet_list(p)
+        para_html = _para_to_html(p, shape, slide, theme_map, color_map)
+
+        if is_numbered or is_bullet:
+            tag = "ol" if is_numbered else "ul"
+            if open_list != tag:
+                close_list()
+                level = _get_indent_level(p)
+                margin_left = max(18, 18 + level * 18)
+                paragraphs_html.append(
+                    f'<{tag} style="margin:0 0 6px {margin_left}px;padding-left:18px;list-style-position:outside;">'
+                )
+                open_list = tag
+            style_attr = _paragraph_html_style(p, _paragraph_font_size_px(p))
+            paragraphs_html.append(f"<li{style_attr}>{para_html}</li>")
+        else:
+            close_list()
+            style_attr = _paragraph_html_style(p, _paragraph_font_size_px(p))
+            paragraphs_html.append(f"<p{style_attr}>{para_html}</p>")
+
+    close_list()
+    return "\n".join(paragraphs_html)
+
 
 
 def _is_numbered_list(para) -> bool:
@@ -751,6 +1255,60 @@ def _extract_gradient_midpoint_color(grad_fill, theme_map=None, color_map=None, 
         return ""
 
 
+def _extract_gradient_css(grad_fill, theme_map=None, color_map=None, placeholder_hex="") -> str:
+    """Convert OOXML gradient to a CSS linear-gradient or radial-gradient string."""
+    if grad_fill is None:
+        return ""
+    try:
+        gs_lst = grad_fill.find(qn("a:gsLst"))
+        if gs_lst is None:
+            return ""
+            
+        stops = []
+        for gs in gs_lst.findall(qn("a:gs")):
+            hex_color = _extract_hex_from_color_choice(
+                gs,
+                theme_map=theme_map,
+                color_map=color_map,
+                placeholder_hex=placeholder_hex,
+            )
+            if not hex_color:
+                continue
+            try:
+                pos = int(gs.get("pos", "0")) / 1000.0
+            except Exception:
+                pos = 0.0
+            stops.append(f"{hex_color} {round(pos, 1)}%")
+            
+        if not stops:
+            return ""
+            
+        stops_with_pos = []
+        for stop in stops:
+            try:
+                parts = stop.split()
+                pos_val = float(parts[1].replace("%", ""))
+                stops_with_pos.append((pos_val, stop))
+            except Exception:
+                stops_with_pos.append((0.0, stop))
+        stops_with_pos.sort(key=lambda x: x[0])
+        sorted_stops = [x[1] for x in stops_with_pos]
+        
+        lin = grad_fill.find(qn("a:lin"))
+        if lin is not None:
+            try:
+                ang_val = int(lin.get("ang", "0")) / 60000.0
+                css_angle = round((ang_val + 90) % 360)
+            except Exception:
+                css_angle = 180
+            return f"linear-gradient({css_angle}deg, {', '.join(sorted_stops)})"
+        else:
+            return f"radial-gradient(circle, {', '.join(sorted_stops)})"
+    except Exception as err:
+        print(f"[pptx_parser] failed to extract CSS gradient: {err}")
+    return ""
+
+
 def _extract_image_fill(blip_fill, owner) -> dict:
     if blip_fill is None or owner is None:
         return {"type": "none", "value": None}
@@ -787,14 +1345,14 @@ def _extract_background_from_fill(fill_el, owner=None, theme_map=None, color_map
             return {"type": "color", "value": hex_color}
 
     elif local == "gradFill":
-        hex_color = _extract_gradient_midpoint_color(
+        grad_css = _extract_gradient_css(
             fill_el,
             theme_map=theme_map,
             color_map=color_map,
             placeholder_hex=placeholder_hex,
         )
-        if hex_color:
-            return {"type": "color", "value": hex_color}
+        if grad_css:
+            return {"type": "color", "value": grad_css}
 
     elif local == "blipFill":
         return _extract_image_fill(fill_el, owner)
@@ -979,10 +1537,10 @@ def _try_extract_audio_from_shape(shape, slide, slide_w, slide_h,
         position = {}
         try:
             position = {
-                "x":      _emu_to_pct(shape.left,   slide_w),
-                "y":      _emu_to_pct(shape.top,    slide_h),
-                "width":  _emu_to_pct(shape.width,  slide_w),
-                "height": _emu_to_pct(shape.height, slide_h),
+                "x":      _emu_to_pct(_shape_left(shape),   slide_w),
+                "y":      _emu_to_pct(_shape_top(shape),    slide_h),
+                "width":  _emu_to_pct(_shape_width(shape),  slide_w),
+                "height": _emu_to_pct(_shape_height(shape), slide_h),
             }
         except Exception as pos_err:
             print(f"[pptx_parser] could not read position for audio shape "
@@ -1021,6 +1579,62 @@ def _extract_embedded_audio(slide, slide_w: int, slide_h: int) -> list:
     return audio_blocks
 
 
+def _flatten_group_shapes(shape, parent_box=None) -> list:
+    """Recursively flatten groups while preserving slide-coordinate geometry."""
+    flat_list = []
+    if not hasattr(shape, "shape_type"):
+        return flat_list
+
+    current_box = {
+        "left": _shape_left(shape),
+        "top": _shape_top(shape),
+        "width": _shape_width(shape),
+        "height": _shape_height(shape),
+    }
+    if parent_box is not None:
+        current_box = _apply_group_transform_box(current_box, parent_box)
+
+    if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+        try:
+            group_transform = _read_group_transform(shape)
+            group_box = None
+            if group_transform:
+                transformed_group = _apply_group_transform_box(
+                    {
+                        "left": group_transform["x"],
+                        "top": group_transform["y"],
+                        "width": group_transform["cx"],
+                        "height": group_transform["cy"],
+                    },
+                    parent_box,
+                )
+                group_box = {
+                    "x": transformed_group["left"],
+                    "y": transformed_group["top"],
+                    "cx": transformed_group["width"],
+                    "cy": transformed_group["height"],
+                    "ch_x": group_transform["ch_x"],
+                    "ch_y": group_transform["ch_y"],
+                    "ch_cx": group_transform["ch_cx"],
+                    "ch_cy": group_transform["ch_cy"],
+                }
+            for sub_shape in shape.shapes:
+                flat_list.extend(_flatten_group_shapes(sub_shape, group_box))
+        except Exception:
+            pass
+    else:
+        if parent_box is not None:
+            try:
+                shape._cf_abs_left = current_box["left"]
+                shape._cf_abs_top = current_box["top"]
+                shape._cf_abs_width = current_box["width"]
+                shape._cf_abs_height = current_box["height"]
+            except Exception:
+                pass
+        flat_list.append(shape)
+    return flat_list
+
+
 # ── Table extraction ─────────────────────────────────────────────────────────
 
 def _extract_table(shape) -> dict | None:
@@ -1045,6 +1659,145 @@ def _extract_table(shape) -> dict | None:
         }
     except Exception:
         return None
+
+
+def _table_to_html(shape, theme_map=None, color_map=None) -> str:
+    """Convert a pptx table to a clean, styled HTML table string."""
+    try:
+        if not hasattr(shape, "has_table") or not shape.has_table:
+            return ""
+        table = shape.table
+        html_parts = ["<table style='width:100%; border-collapse:collapse; table-layout:fixed; font-family:inherit; font-size:calc(var(--canvas-scale, 1) * 13px);'>"]
+        for row_idx, row in enumerate(table.rows):
+            html_parts.append("<tr>")
+            for col_idx, cell in enumerate(row.cells):
+                align = "left"
+                if cell.text_frame and cell.text_frame.paragraphs:
+                    align = _extract_paragraph_alignment(cell.text_frame.paragraphs[0])
+                cell_html = ""
+                if cell.text_frame:
+                    cell_html = _text_frame_to_html(cell.text_frame, shape, None, theme_map, color_map)
+                cell_bg = ""
+                if hasattr(cell, "fill") and cell.fill:
+                    bg_color = _extract_shape_fill_color(cell, theme_map, color_map)
+                    if bg_color:
+                        cell_bg = f"background-color: {bg_color};"
+                style = f"padding: 6px 8px; border: 1px solid #d1d5db; {cell_bg} text-align: {align}; overflow: hidden; word-break: break-word;"
+                if row_idx == 0:
+                    html_parts.append(f"<th style='{style} font-weight: bold; background-color: #f3f4f6;'>{cell_html}</th>")
+                else:
+                    html_parts.append(f"<td style='{style}'>{cell_html}</td>")
+            html_parts.append("</tr>")
+        html_parts.append("</table>")
+        return "".join(html_parts)
+    except Exception as err:
+        print(f"[pptx_parser] failed to convert table to html: {err}")
+        return ""
+
+
+def _chart_to_html(shape) -> str:
+    """Attempt to parse chart data and return a styled HTML/SVG chart representation."""
+    try:
+        if not hasattr(shape, "has_chart") or not shape.has_chart:
+            return ""
+        chart = shape.chart
+        title = "Chart"
+        if chart.has_title and chart.chart_title and chart.chart_title.text_frame:
+            title = chart.chart_title.text_frame.text or "Chart"
+        
+        categories = list(chart.plots[0].categories)
+        series_list = chart.series
+        
+        html = [f"<div style='font-family:inherit; padding:12px; background:#f9fafb; border:1px solid #e5e7eb; border-radius:8px; height:100%; box-sizing:border-box; display:flex; flex-direction:column;'>"]
+        html.append(f"<div style='font-weight:bold; margin-bottom:8px; text-align:center;'>{title}</div>")
+        html.append("<div style='flex:1; display:flex; flex-direction:column; justify-content:center; gap:8px;'>")
+        
+        max_val = 0.0001
+        for s in series_list:
+            for v in s.values:
+                if v is not None:
+                    max_val = max(max_val, float(v))
+                    
+        for idx, cat in enumerate(categories):
+            cat_name = str(cat.label) if hasattr(cat, 'label') else str(cat)
+            val = 0.0
+            if len(series_list) > 0 and idx < len(series_list[0].values):
+                val_raw = series_list[0].values[idx]
+                if val_raw is not None:
+                    val = float(val_raw)
+            
+            pct = min(100, max(5, int((val / max_val) * 100)))
+            
+            html.append("<div style='display:flex; align-items:center; gap:8px;'>")
+            html.append(f"<div style='width:30%; font-size:10px; text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;'>{cat_name}</div>")
+            html.append(f"<div style='flex:1; background:#e5e7eb; height:10px; border-radius:3px; overflow:hidden;'>")
+            html.append(f"<div style='background:#3b82f6; width:{pct}%; height:100%; border-radius:3px;'></div>")
+            html.append("</div>")
+            html.append(f"<div style='width:15%; font-size:10px; font-weight:bold;'>{round(val, 1)}</div>")
+            html.append("</div>")
+            
+        html.append("</div></div>")
+        return "".join(html)
+    except Exception as err:
+        print(f"[pptx_parser] chart parsing failed: {err}")
+        return "<div style='padding:10px; background:#f3f4f6; text-align:center; font-size:12px;'>[Chart Element]</div>"
+
+
+def _smartart_to_html(shape) -> str:
+    """Extract text from SmartArt shape and render it in a clean card layout."""
+    try:
+        xml_el = shape._element
+        texts = []
+        for t_el in xml_el.findall(".//a:t", namespaces=xml_el.nsmap):
+            t_text = t_el.text.strip() if t_el.text else ""
+            if t_text and t_text not in texts:
+                texts.append(t_text)
+                
+        if not texts:
+            return "<div style='padding:15px; background:#f3f4f6; text-align:center; font-size:12px; border-radius:6px;'>[SmartArt Element]</div>"
+            
+        html = ["<div style='font-family:inherit; padding:12px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; height:100%; box-sizing:border-box; display:flex; flex-wrap:wrap; gap:8px; justify-content:center; align-items:center;'>"]
+        for txt in texts[:6]:
+            html.append(f"<div style='flex:1; min-width:80px; max-width:150px; padding:10px; background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; box-shadow:0 1px 3px rgba(0,0,0,0.05); text-align:center; font-size:11px; font-weight:500;'>{txt}</div>")
+        html.append("</div>")
+        return "".join(html)
+    except Exception as err:
+        print(f"[pptx_parser] SmartArt parsing failed: {err}")
+        return "<div style='padding:15px; background:#f3f4f6; text-align:center; font-size:12px; border-radius:6px;'>[SmartArt Element]</div>"
+
+
+def _extract_video_blob(shape, slide) -> tuple[bytes, str, str] | None:
+    """Extract video media blob, file extension, and mime-type from a media shape."""
+    try:
+        xml_el = shape._element
+        rId = None
+        
+        for video_tag in ("a:videoFile", "a:quickTimeFile", "p:videoFile"):
+            el = xml_el.find(f".//{qn(video_tag)}")
+            if el is not None:
+                rId = el.get(qn("r:link")) or el.get(qn("r:embed"))
+                if rId:
+                    break
+                    
+        if not rId:
+            for attr in ("link", "embed"):
+                for el in xml_el.findall(f".//*[@{qn('r:' + attr)}]"):
+                    local_tag = el.tag.split("}")[-1] if "}" in el.tag else el.tag
+                    if "video" in local_tag.lower() or "media" in local_tag.lower():
+                        rId = el.get(qn("r:" + attr))
+                        break
+                if rId:
+                    break
+                    
+        if rId and rId in slide.part.rels:
+            target_part = slide.part.rels[rId].target_part
+            blob = target_part.blob
+            ext = target_part.partname.ext.lower().replace(".", "") or "mp4"
+            mime = f"video/{ext}" if ext != "mov" else "video/quicktime"
+            return blob, ext, mime
+    except Exception as err:
+        print(f"[pptx_parser] failed to extract video blob: {err}")
+    return None
 
 
 # ── Shape-level text parsing (rich text, lists) ──────────────────────────────
@@ -1114,7 +1867,7 @@ def _extract_notes(slide) -> str | None:
     return None
 
 
-def _extract_shape_fill_color(shape, theme_map=None, color_map=None) -> str:
+def _extract_shape_fill_color(shape, theme_map=None, color_map=None, allow_gradient=False) -> str:
     """Extract standard shape fill color, mapping theme/scheme colors as needed."""
     try:
         if not hasattr(shape, "fill") or shape.fill is None:
@@ -1137,6 +1890,15 @@ def _extract_shape_fill_color(shape, theme_map=None, color_map=None) -> str:
                     hex_color = _extract_hex_from_color_choice(solidFill, theme_map, color_map)
                     if hex_color:
                         return hex_color
+                gradFill = spPr.find(qn("a:gradFill"))
+                if gradFill is not None:
+                    if allow_gradient:
+                        grad_css = _extract_gradient_css(gradFill, theme_map, color_map)
+                        if grad_css:
+                            return grad_css
+                    hex_color = _extract_gradient_midpoint_color(gradFill, theme_map, color_map)
+                    if hex_color:
+                        return hex_color
         except Exception:
             pass
     except Exception:
@@ -1145,7 +1907,7 @@ def _extract_shape_fill_color(shape, theme_map=None, color_map=None) -> str:
 
 
 def _extract_canvas_text_item_data(shape, slide, slide_w, slide_h, z_index, theme_map=None, color_map=None) -> dict | None:
-    """Extract text from shape as a canvas text element with resolved font sizes and colors."""
+    """Extract text from shape as a canvas text element with resolved font sizes, colors, and contentHtml."""
     if not hasattr(shape, "text_frame") or shape.text_frame is None:
         return None
     tf = shape.text_frame
@@ -1155,31 +1917,55 @@ def _extract_canvas_text_item_data(shape, slide, slide_w, slide_h, z_index, them
 
     text_content = "\n".join(p.text for p in paragraphs)
 
-    # Try to find a font size
+    # Resolve fallback typography attributes (from the first run of the first paragraph)
     font_size = 16
-    for p in paragraphs:
-        for run in p.runs:
-            if run.font.size:
-                font_size = int(run.font.size / 12700)
-                break
-        if font_size != 16:
-            break
-
-    # Try to find a color
     color = "#111827"
-    for p in paragraphs:
-        for run in p.runs:
-            hex_col = _extract_run_hex_color(run, p, shape, slide, theme_map, color_map)
-            if hex_col:
-                color = hex_col
-                break
-        if color != "#111827":
-            break
+    font_family = "inherit"
+    font_weight = "normal"
+    font_style = "normal"
+    text_align = "left"
+    line_spacing = 1.5
+    letter_spacing = 0
+    text_decoration = "none"
 
-    x = _emu_to_pct(shape.left, slide_w)
-    y = _emu_to_pct(shape.top, slide_h)
-    w = _emu_to_pct(shape.width, slide_w)
-    h = _emu_to_pct(shape.height, slide_h)
+    p0 = paragraphs[0]
+    text_align = _extract_paragraph_alignment(p0)
+    line_spacing = _extract_paragraph_line_spacing(p0)
+    
+    if p0.runs:
+        run0 = p0.runs[0]
+        if run0.font.size:
+            font_size = int(run0.font.size / 12700 * 1.333)
+        hex_col = _extract_run_hex_color(run0, p0, shape, slide, theme_map, color_map)
+        if hex_col:
+            color = hex_col
+        font_family = _extract_run_font_family(run0, p0)
+        try:
+            if run0.font.bold:
+                font_weight = "bold"
+        except Exception:
+            pass
+        try:
+            if run0.font.italic:
+                font_style = "italic"
+        except Exception:
+            pass
+        try:
+            if run0.font.underline:
+                text_decoration = "underline"
+        except Exception:
+            pass
+        letter_spacing = _extract_run_char_spacing(run0)
+
+    x = _emu_to_pct(_shape_left(shape), slide_w)
+    y = _emu_to_pct(_shape_top(shape), slide_h)
+    w = _emu_to_pct(_shape_width(shape), slide_w)
+    h = _emu_to_pct(_shape_height(shape), slide_h)
+
+    # Extract outline border and shadow of the text box itself (if present)
+    border_info = _extract_shape_border(shape, theme_map, color_map)
+    shadow_info = _extract_shape_shadow(shape, theme_map, color_map)
+    opacity = _extract_shape_opacity(shape)
 
     return {
         "id": _uid("canvasitem"),
@@ -1189,20 +1975,31 @@ def _extract_canvas_text_item_data(shape, slide, slide_w, slide_h, z_index, them
         "y": y,
         "w": w,
         "h": h,
-        "rotation": 0,
+        "rotation": _extract_shape_rotation(shape),
         "color": color,
         "text": text_content,
+        "contentHtml": _text_frame_to_html(tf, shape, slide, theme_map, color_map),
         "fontSize": font_size,
-        "fontFamily": "inherit",
-        "fontWeight": "normal",
-        "fontStyle": "normal",
-        "textDecoration": "none",
-        "textAlign": "left",
-        "lineHeight": 1.5,
-        "letterSpacing": 0,
+        "fontFamily": font_family,
+        "fontWeight": font_weight,
+        "fontStyle": font_style,
+        "textDecoration": text_decoration,
+        "textAlign": text_align,
+        "lineHeight": line_spacing,
+        "letterSpacing": letter_spacing,
+        # Borders and shadows on the text box:
+        "strokeColor": border_info["strokeColor"],
+        "strokeWidth": border_info["strokeWidth"],
+        "borderStyle": border_info["borderStyle"],
+        "opacity": opacity,
+        "shadowOffsetX": shadow_info["shadowOffsetX"],
+        "shadowOffsetY": shadow_info["shadowOffsetY"],
+        "shadowBlur": shadow_info["shadowBlur"],
+        "shadowColor": shadow_info["shadowColor"],
         "boxBg": "#ffffff",
         "boxBgOpacity": 0,
     }
+
 
 
 def _extract_table_as_plain_text(shape) -> str | None:
@@ -1235,7 +2032,7 @@ async def extract_slides(file_bytes: bytes):
     for i, slide in enumerate(prs.slides):
         slide_title = f"Slide {i + 1}"
         items = []
-        z_index = 1
+        z_index = 100
         color_map = _get_effective_color_map(slide)
         slide_theme_bundle = _get_cached_theme_bundle(_get_theme_part_for_slide(slide))
         theme_map = slide_theme_bundle.get("colors") or default_theme_map
@@ -1296,23 +2093,96 @@ async def extract_slides(file_bytes: bytes):
                 "mediaId": first_audio.get("mediaId")
             }
 
-        # ── Per-shape extraction ──────────────────────────────────────────────
+        # ── Flatten slide shapes to support groups recursively ────────────────
+        all_shapes = []
+        
+        # 1. Master shapes (lowest z-index: 0 to 49)
+        master_z = 0
+        try:
+            for shape in slide.slide_layout.slide_master.shapes:
+                if getattr(shape, "is_placeholder", False):
+                    continue
+                flat_shapes = _flatten_group_shapes(shape)
+                for s in flat_shapes:
+                    s._master_z_index = master_z
+                    all_shapes.append(s)
+                    master_z = min(49, master_z + 1)
+        except Exception:
+            pass
+
+        # 2. Layout shapes (middle z-index: 50 to 99)
+        layout_z = 50
+        try:
+            for shape in slide.slide_layout.shapes:
+                if getattr(shape, "is_placeholder", False):
+                    continue
+                flat_shapes = _flatten_group_shapes(shape)
+                for s in flat_shapes:
+                    s._layout_z_index = layout_z
+                    all_shapes.append(s)
+                    layout_z = min(99, layout_z + 1)
+        except Exception:
+            pass
+
+        # 3. Slide shapes (highest z-index: z_index starts at 100)
         for shape in slide.shapes:
+            all_shapes.extend(_flatten_group_shapes(shape))
+
+        # ── Per-shape extraction ──────────────────────────────────────────────
+        for shape in all_shapes:
+            # Resolve Z-Index
+            shape_z = z_index
+            is_slide_shape = True
+            if hasattr(shape, "_master_z_index"):
+                shape_z = getattr(shape, "_master_z_index")
+                is_slide_shape = False
+            elif hasattr(shape, "_layout_z_index"):
+                shape_z = getattr(shape, "_layout_z_index")
+                is_slide_shape = False
+
+            # --- Lines / connector arrows ---
+            if _is_line_shape(shape):
+                border_info = _extract_shape_border(shape, theme_map, color_map)
+                arrow_flags = _extract_line_arrow_flags(shape)
+                line_points = _extract_line_points(shape)
+                stroke_width = border_info.get("strokeWidth", 0) or 1.5
+                items.append({
+                    "id": _uid("canvasitem"),
+                    "type": "line",
+                    "zIndex": shape_z,
+                    "x": _emu_to_pct(_shape_left(shape), slide_w),
+                    "y": _emu_to_pct(_shape_top(shape), slide_h),
+                    "w": max(_emu_to_pct(_shape_width(shape), slide_w), 0.1),
+                    "h": max(_emu_to_pct(_shape_height(shape), slide_h), 0.1),
+                    "rotation": _extract_shape_rotation(shape),
+                    "color": "transparent",
+                    "strokeColor": border_info.get("strokeColor") or "#111827",
+                    "strokeWidth": stroke_width,
+                    "borderStyle": border_info.get("borderStyle") or "solid",
+                    "opacity": _extract_shape_opacity(shape),
+                    **line_points,
+                    **arrow_flags,
+                })
+                if is_slide_shape:
+                    z_index += 1
+                continue
+
             # --- Table ---
             if shape.shape_type == MSO_SHAPE_TYPE.TABLE:
-                table_text = _extract_table_as_plain_text(shape)
-                if table_text:
+                table_html = _table_to_html(shape, theme_map, color_map)
+                if table_html:
                     items.append({
                         "id": _uid("canvasitem"),
                         "type": "text",
-                        "zIndex": z_index,
-                        "x": _emu_to_pct(shape.left, slide_w),
-                        "y": _emu_to_pct(shape.top, slide_h),
-                        "w": _emu_to_pct(shape.width, slide_w),
-                        "h": _emu_to_pct(shape.height, slide_h),
-                        "rotation": 0,
+                        "zIndex": shape_z,
+                        "x": _emu_to_pct(_shape_left(shape), slide_w),
+                        "y": _emu_to_pct(_shape_top(shape), slide_h),
+                        "w": _emu_to_pct(_shape_width(shape), slide_w),
+                        "h": _emu_to_pct(_shape_height(shape), slide_h),
+                        "rotation": _extract_shape_rotation(shape),
                         "color": "#111827",
-                        "text": table_text,
+                        "text": "",
+                        "contentHtml": table_html,
                         "fontSize": 14,
                         "fontFamily": "inherit",
                         "fontWeight": "normal",
@@ -1324,7 +2194,8 @@ async def extract_slides(file_bytes: bytes):
                         "boxBg": "#ffffff",
                         "boxBgOpacity": 0,
                     })
-                    z_index += 1
+                    if is_slide_shape:
+                        z_index += 1
                 continue
 
             # --- Image / Picture ---
@@ -1353,15 +2224,78 @@ async def extract_slides(file_bytes: bytes):
                 items.append({
                     "id": _uid("canvasitem"),
                     "type": "image",
-                    "zIndex": z_index,
-                    "x": _emu_to_pct(shape.left, slide_w),
-                    "y": _emu_to_pct(shape.top, slide_h),
-                    "w": _emu_to_pct(shape.width, slide_w),
-                    "h": _emu_to_pct(shape.height, slide_h),
-                    "rotation": 0,
+                    "zIndex": shape_z,
+                    "x": _emu_to_pct(_shape_left(shape), slide_w),
+                    "y": _emu_to_pct(_shape_top(shape), slide_h),
+                    "w": _emu_to_pct(_shape_width(shape), slide_w),
+                    "h": _emu_to_pct(_shape_height(shape), slide_h),
+                    "rotation": _extract_shape_rotation(shape),
                     "src": data_uri,
                 })
-                z_index += 1
+                if is_slide_shape:
+                    z_index += 1
+                continue
+
+            # --- Chart ---
+            if hasattr(shape, "has_chart") and shape.has_chart:
+                chart_html = _chart_to_html(shape)
+                if chart_html:
+                    items.append({
+                        "id": _uid("canvasitem"),
+                        "type": "text",
+                        "zIndex": shape_z,
+                        "x": _emu_to_pct(_shape_left(shape), slide_w),
+                        "y": _emu_to_pct(_shape_top(shape), slide_h),
+                        "w": _emu_to_pct(_shape_width(shape), slide_w),
+                        "h": _emu_to_pct(_shape_height(shape), slide_h),
+                        "rotation": _extract_shape_rotation(shape),
+                        "color": "#111827",
+                        "text": "",
+                        "contentHtml": chart_html,
+                        "fontSize": 14,
+                        "fontFamily": "inherit",
+                        "fontWeight": "normal",
+                        "fontStyle": "normal",
+                        "textDecoration": "none",
+                        "textAlign": "left",
+                        "lineHeight": 1.5,
+                        "letterSpacing": 0,
+                        "boxBg": "#ffffff",
+                        "boxBgOpacity": 0,
+                    })
+                    if is_slide_shape:
+                        z_index += 1
+                continue
+
+            # --- SmartArt ---
+            if shape.shape_type == MSO_SHAPE_TYPE.IGX_GRAPHIC:
+                smartart_html = _smartart_to_html(shape)
+                if smartart_html:
+                    items.append({
+                        "id": _uid("canvasitem"),
+                        "type": "text",
+                        "zIndex": shape_z,
+                        "x": _emu_to_pct(_shape_left(shape), slide_w),
+                        "y": _emu_to_pct(_shape_top(shape), slide_h),
+                        "w": _emu_to_pct(_shape_width(shape), slide_w),
+                        "h": _emu_to_pct(_shape_height(shape), slide_h),
+                        "rotation": _extract_shape_rotation(shape),
+                        "color": "#111827",
+                        "text": "",
+                        "contentHtml": smartart_html,
+                        "fontSize": 14,
+                        "fontFamily": "inherit",
+                        "fontWeight": "normal",
+                        "fontStyle": "normal",
+                        "textDecoration": "none",
+                        "textAlign": "left",
+                        "lineHeight": 1.5,
+                        "letterSpacing": 0,
+                        "boxBg": "#ffffff",
+                        "boxBgOpacity": 0,
+                    })
+                    if is_slide_shape:
+                        z_index += 1
                 continue
 
             # --- Skip MEDIA shapes ---
@@ -1374,22 +2308,29 @@ async def extract_slides(file_bytes: bytes):
             try:
                 if shape.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE:
                     ast = shape.auto_shape_type
-                    if ast in (MSO_SHAPE.RECTANGLE, MSO_SHAPE.ROUNDED_RECTANGLE):
-                        geom_shape_type = 'rect'
-                        is_geom_shape = True
-                    elif ast == MSO_SHAPE.OVAL:
-                        geom_shape_type = 'circle'
-                        is_geom_shape = True
-                    elif ast in (MSO_SHAPE.ISOSCELES_TRIANGLE, MSO_SHAPE.RIGHT_TRIANGLE):
-                        geom_shape_type = 'triangle'
+                    SHAPE_MAPPING = {
+                        MSO_SHAPE.RECTANGLE: 'rect',
+                        MSO_SHAPE.ROUNDED_RECTANGLE: 'rect',
+                        MSO_SHAPE.OVAL: 'circle',
+                        MSO_SHAPE.ISOSCELES_TRIANGLE: 'triangle',
+                        MSO_SHAPE.RIGHT_TRIANGLE: 'triangle',
+                        MSO_SHAPE.RIGHT_ARROW: 'arrow-right',
+                        MSO_SHAPE.UP_ARROW: 'arrow-up',
+                        MSO_SHAPE.STAR_5_POINT: 'star',
+                        MSO_SHAPE.HEXAGON: 'hexagon',
+                        MSO_SHAPE.DIAMOND: 'diamond',
+                        MSO_SHAPE.PENTAGON: 'pentagon',
+                        MSO_SHAPE.RECTANGULAR_CALLOUT: 'speech-bubble',
+                        MSO_SHAPE.ROUNDED_RECTANGULAR_CALLOUT: 'speech-bubble',
+                        MSO_SHAPE.WAVE: 'banner',
+                        MSO_SHAPE.DOUBLE_WAVE: 'banner',
+                    }
+                    if ast in SHAPE_MAPPING:
+                        geom_shape_type = SHAPE_MAPPING[ast]
                         is_geom_shape = True
                     else:
-                        # Fallback for other autoshapes
                         geom_shape_type = 'rect'
                         is_geom_shape = True
-                elif shape.shape_type == MSO_SHAPE_TYPE.RECTANGLE:
-                    geom_shape_type = 'rect'
-                    is_geom_shape = True
             except Exception:
                 pass
 
@@ -1401,37 +2342,78 @@ async def extract_slides(file_bytes: bytes):
                     has_text = True
 
             if is_geom_shape:
-                fill_color = _extract_shape_fill_color(shape, theme_map, color_map)
-                if not fill_color:
-                    fill_color = "#3b82f6"
+                fill_color = _extract_shape_fill_color(shape, theme_map, color_map, allow_gradient=(geom_shape_type in ('rect', 'circle')))
+                border_info = _extract_shape_border(shape, theme_map, color_map)
+                
+                has_visible_fill = bool(fill_color)
+                has_visible_border = border_info and border_info.get("strokeWidth", 0) > 0 and border_info.get("strokeColor") != "none"
+                
+                if has_visible_fill or has_visible_border:
+                    if not fill_color:
+                        fill_color = "transparent"
+                        
+                    shadow_info = _extract_shape_shadow(shape, theme_map, color_map)
+                    opacity = _extract_shape_opacity(shape)
+                    border_radius = _extract_shape_border_radius(shape)
 
-                items.append({
-                    "id": _uid("canvasitem"),
-                    "type": geom_shape_type,
-                    "zIndex": z_index,
-                    "x": _emu_to_pct(shape.left, slide_w),
-                    "y": _emu_to_pct(shape.top, slide_h),
-                    "w": _emu_to_pct(shape.width, slide_w),
-                    "h": _emu_to_pct(shape.height, slide_h),
-                    "rotation": 0,
-                    "color": fill_color,
-                })
+                    items.append({
+                        "id": _uid("canvasitem"),
+                        "type": geom_shape_type,
+                        "zIndex": shape_z,
+                        "x": _emu_to_pct(_shape_left(shape), slide_w),
+                        "y": _emu_to_pct(_shape_top(shape), slide_h),
+                        "w": _emu_to_pct(_shape_width(shape), slide_w),
+                        "h": _emu_to_pct(_shape_height(shape), slide_h),
+                        "rotation": _extract_shape_rotation(shape),
+                        "color": fill_color,
+                        # Styling borders, opacity, radius, shadow:
+                        "strokeColor": border_info["strokeColor"],
+                        "strokeWidth": border_info["strokeWidth"],
+                        "borderStyle": border_info["borderStyle"],
+                        "opacity": opacity,
+                        "borderRadius": border_radius,
+                        "shadowOffsetX": shadow_info["shadowOffsetX"],
+                        "shadowOffsetY": shadow_info["shadowOffsetY"],
+                        "shadowBlur": shadow_info["shadowBlur"],
+                        "shadowColor": shadow_info["shadowColor"],
+                    })
 
-                if has_text:
-                    text_item = _extract_canvas_text_item_data(shape, slide, slide_w, slide_h, z_index + 1, theme_map, color_map)
-                    if text_item:
-                        items.append(text_item)
-                        z_index += 2
+                    if has_text:
+                        text_item = _extract_canvas_text_item_data(shape, slide, slide_w, slide_h, shape_z + 1, theme_map, color_map)
+                        if text_item:
+                            items.append(text_item)
+                            if is_slide_shape:
+                                z_index += 2
+                        else:
+                            if is_slide_shape:
+                                z_index += 1
                     else:
-                        z_index += 1
+                        if is_slide_shape:
+                            z_index += 1
                 else:
-                    z_index += 1
+                    if has_text:
+                        text_item = _extract_canvas_text_item_data(shape, slide, slide_w, slide_h, shape_z, theme_map, color_map)
+                        if text_item:
+                            items.append(text_item)
+                            if is_slide_shape:
+                                z_index += 1
 
             elif has_text:
-                text_item = _extract_canvas_text_item_data(shape, slide, slide_w, slide_h, z_index, theme_map, color_map)
+                text_item = _extract_canvas_text_item_data(shape, slide, slide_w, slide_h, shape_z, theme_map, color_map)
                 if text_item:
                     items.append(text_item)
-                    z_index += 1
+                    if is_slide_shape:
+                        z_index += 1
+
+        # ── Slide-level video extraction ──────────────────────────────────────
+        slide_video_uri = None
+        for shape in all_shapes:
+            if shape.shape_type == MSO_SHAPE_TYPE.MEDIA or (hasattr(shape, "media_format") and shape.media_format):
+                video_info = _extract_video_blob(shape, slide)
+                if video_info:
+                    blob, ext, mime = video_info
+                    slide_video_uri = _blob_to_data_uri(blob, mime)
+                    break
 
         # ── Speaker notes → appended as a styled text box canvas item ────────
         notes_text = _extract_notes(slide)
@@ -1478,11 +2460,22 @@ async def extract_slides(file_bytes: bytes):
             "canvasBg": canvas_bg,
             "background": background,
             "items": items,
+            "aspectRatio": f"{slide_w} / {slide_h}" if slide_h else "16 / 10",
         }
 
         if bg_audio:
             slide_block["bgAudio"] = bg_audio
 
         blocks.append(slide_block)
+
+        if slide_video_uri:
+            blocks.append({
+                "id": _uid("video"),
+                "type": "video",
+                "title": "Slide Video Content",
+                "videoUrl": slide_video_uri,
+                "autoPlay": False,
+                "controls": True,
+            })
 
     return blocks
