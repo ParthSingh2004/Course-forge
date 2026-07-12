@@ -1,0 +1,38 @@
+# Environments and API Keys (CRITICAL)
+.env
+.env.*
+.env.local
+.env.development
+.env.production
+
+# Python & FastAPI Backend
+venv/
+env/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Local Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Node/React Frontend
+node_modules/
+dist/
+build/
+.npm/
+
+# SCORM/xAPI Exports
+*.zip
+
+# Mac/Windows System Files
+.DS_Store
+Thumbs.db
+
+# IDEs and Editors
+.vscode/
+.idea/
+*.swp
