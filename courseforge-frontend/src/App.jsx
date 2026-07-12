@@ -226,6 +226,7 @@ function App() {
   const [courseTitle, setCourseTitle] = useState(initialState.courseTitle);
   const [passingScore, setPassingScore] = useState(initialState.passingScore);
   const [slides, setSlides] = useState(initialState.slides);
+  const [characterSprites, setCharacterSprites] = useState(initialState.characterSprites || null);
   const [activeSlideId, setActiveSlideId] = useState(null);
   const [selectedCanvasItemId, setSelectedCanvasItemId] = useState(null);
   const [canvasSizeDraft, setCanvasSizeDraft] = useState({ itemId: null, w: '', h: '' });
@@ -255,6 +256,7 @@ function App() {
     courseTitle: initialState.courseTitle,
     passingScore: initialState.passingScore,
     slides: initialState.slides,
+    characterSprites: initialState.characterSprites || null,
   });
 
   // Track unsaved changes by reference (no JSON.stringify)
@@ -262,16 +264,17 @@ function App() {
     const isDifferent =
       courseTitle !== prevSavedRef.current.courseTitle ||
       passingScore !== prevSavedRef.current.passingScore ||
-      slides !== prevSavedRef.current.slides;
+      slides !== prevSavedRef.current.slides ||
+      characterSprites !== prevSavedRef.current.characterSprites;
     setHasUnsaved(isDifferent);
-  }, [courseTitle, passingScore, slides]);
+  }, [courseTitle, passingScore, slides, characterSprites]);
 
   const handleSave = async () => {
     try {
-      const payload = { courseTitle, passingScore, slides };
+      const payload = { courseTitle, passingScore, slides, characterSprites };
       const savedCourse = await saveCourseToBrowser(selectedCourseId, payload);
       setSelectedCourseId(savedCourse.id);
-      prevSavedRef.current = { courseTitle, passingScore, slides };
+      prevSavedRef.current = { courseTitle, passingScore, slides, characterSprites };
       setHasUnsaved(false);
 
       setSaveToast('visible');
@@ -321,11 +324,12 @@ function App() {
     const isDifferent =
       courseTitle !== prevSavedRef.current.courseTitle ||
       passingScore !== prevSavedRef.current.passingScore ||
-      slides !== prevSavedRef.current.slides;
+      slides !== prevSavedRef.current.slides ||
+      characterSprites !== prevSavedRef.current.characterSprites;
 
     if (!isDifferent) return;
 
-    const payload = { courseTitle, passingScore, slides };
+    const payload = { courseTitle, passingScore, slides, characterSprites };
     const autosaveTimer = setTimeout(async () => {
       try {
         await saveCourseToBrowser(selectedCourseId, payload);
@@ -337,7 +341,7 @@ function App() {
     }, 2000);
 
     return () => clearTimeout(autosaveTimer);
-  }, [courseTitle, currentView, passingScore, selectedCourseId, slides]);
+  }, [courseTitle, currentView, passingScore, selectedCourseId, slides, characterSprites]);
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -367,6 +371,7 @@ function App() {
 
   const activeSlide = activeSlideId ? slides.find(s => s.id === activeSlideId) : null;
   const activeSlideIndex = activeSlideId ? slides.findIndex(s => s.id === activeSlideId) : -1;
+  const activeSlideHasGameQuiz = activeSlide?.elements?.some(el => el.type === 'game_quiz');
 
   const SUGGESTED_PROMPTS = [
     'Key learning objectives',
@@ -1409,6 +1414,7 @@ function App() {
     setCourseTitle(nextState.courseTitle || fallbackState.courseTitle);
     setPassingScore(nextState.passingScore ?? fallbackState.passingScore);
     setSlides(normalizedSlides);
+    setCharacterSprites(nextState.characterSprites || null);
     setActiveSlideId(null);
     setShowAIModal(false);
     setExportProgress(0);
@@ -1417,6 +1423,7 @@ function App() {
       courseTitle: nextState.courseTitle || fallbackState.courseTitle,
       passingScore: nextState.passingScore ?? fallbackState.passingScore,
       slides: normalizedSlides,
+      characterSprites: nextState.characterSprites || null,
     };
     setHasUnsaved(false);
     setCurrentView('editor');
@@ -1666,7 +1673,7 @@ function App() {
             <div style={{ display: 'flex', gap: '3px', padding: '0 0 12px 0', borderBottom: '1px solid #E8DDCD', marginBottom: '10px' }}>
               {[
                 { id: 'content', label: 'Content' },
-                { id: 'slide', label: 'Slide' },
+                { id: 'slide', label: 'Slide' }
               ].map(tab => (
                 <button
                   key={tab.id}
@@ -2633,9 +2640,6 @@ function App() {
                 </div>
               )
             )}
-
-
-
 
             </aside>
             <button

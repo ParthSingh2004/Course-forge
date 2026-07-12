@@ -5,6 +5,7 @@ import re
 import uuid
 import zipfile
 import base64
+import logging
 from pathlib import Path
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import StreamingResponse
@@ -18,6 +19,9 @@ import shutil
 import tempfile
 import html
 from app.processors.pptx_parser import extract_slides
+from app.media.storage import put_media, get_media
+
+logger = logging.getLogger(__name__)
 from app.processors.pdf_parser import extract_pdf_slides
 from app.processors.scorm_parser import parse_scorm_package
 from app.processors.scorm_builder import (
@@ -115,7 +119,7 @@ import requests
 @router.post("/unsplash-download")
 async def unsplash_download(req: UnsplashDownloadRequest):
     try:
-        client_id = "MGjPRsN98K3iYFnC8T_XqwV3oVZApm9x9IoZjhlTfeQ"
+        client_id = os.getenv("UNSPLASH_ACCESS_KEY", "")
         if client_id and req.download_location:
             requests.get(req.download_location, params={"client_id": client_id})
         
@@ -186,14 +190,11 @@ async def generate_image_api(req: GenerateImageRequest):
             raise ValueError("No image data found in prediction response")
             
         image_bytes = base64.b64decode(b64_str)
-        
-        os.makedirs("media", exist_ok=True)
-        filename = f"{uuid.uuid4().hex}.png"
-        filepath = os.path.join("media", filename)
-        with open(filepath, "wb") as f:
-            f.write(image_bytes)
-            
-        return {"localUrl": f"/{filepath.replace(os.sep, '/')}"}
+
+        media_id = uuid.uuid4().hex
+        filename = f"{media_id}.png"
+        preview_url = await put_media(media_id, filename, image_bytes, "image/png")
+        return {"localUrl": preview_url}
         
     except Exception as e:
         # This will now print the actual traceback to your terminal
@@ -222,10 +223,10 @@ class CourseData(BaseModel):
     theme: Dict[str, Any] | None = None
 
 # ---------------------------------------------------------------------------
-# MEDIA STORE — persists uploaded audio files across requests
-# key: media_id (str)  value: {"filename": str, "bytes": bytes, "mime": str}
+# Media assets are now stored via app.media.storage (local dev or S3/MinIO).
+# See app/media/storage.py for configuration.
+# The _MEDIA_STORE dict has been removed; use put_media() / get_media() instead.
 # ---------------------------------------------------------------------------
-_MEDIA_STORE: Dict[str, Dict[str, Any]] = {}
 
 # ---------------------------------------------------------------------------
 # IMAGE HELPERS
@@ -493,7 +494,13 @@ def render_block_html(block: Dict[str, Any], block_index: int = 0) -> str:
         src = block.get("_resolved_src", "")
         if not src:
             mid = block.get("mediaId", "")
-            entry = _MEDIA_STORE.get(mid)
+            entry = None
+            if mid:
+                import asyncio
+                try:
+                    entry = asyncio.get_event_loop().run_until_complete(get_media(mid))
+                except Exception:
+                    pass
             if entry:
                 ext = entry["filename"].rsplit(".", 1)[-1]
                 src = f"./media/{mid}.{ext}"
@@ -657,7 +664,13 @@ def render_block_html(block: Dict[str, Any], block_index: int = 0) -> str:
         media_id = block.get("mediaId", "")
         label    = block.get("label", "Audio Track")
         # In exported packages the file lives at media/<mediaId>.<ext>
-        entry = _MEDIA_STORE.get(media_id)
+        entry = None
+        if media_id:
+            import asyncio
+            try:
+                entry = asyncio.get_event_loop().run_until_complete(get_media(media_id))
+            except Exception:
+                pass
         if entry:
             ext = entry["filename"].rsplit(".", 1)[-1]
             src = f"./media/{media_id}.{ext}"
@@ -799,19 +812,14 @@ async def upload_pptx(file: UploadFile = File(...)):
                 if not media_id:
                     media_id = uuid.uuid4().hex
                     bg_audio["mediaId"] = media_id
-                    
+
                 ext = mime_type.split("/")[-1] if "/" in mime_type else "mp3"
                 filename = f"audio_{media_id}.{ext}"
-                
-                _MEDIA_STORE[media_id] = {
-                    "filename": filename,
-                    "bytes": audio_bytes,
-                    "mime": mime_type,
-                }
-                
-                bg_audio["url"] = f"/api/media/{media_id}"
+
+                preview_url = await put_media(media_id, filename, audio_bytes, mime_type)
+                bg_audio["url"] = preview_url
             except Exception as e:
-                print(f"Failed to wire PPTX slide bgAudio to media store: {e}")
+                logger.warning("Failed to wire PPTX slide bgAudio to media store: %s", e)
 
         # 2. Canvas items / Slide elements level audio
         all_objs = slide.get("elements", []) + slide.get("items", [])
@@ -828,22 +836,17 @@ async def upload_pptx(file: UploadFile = File(...)):
                     if not media_id:
                         media_id = uuid.uuid4().hex
                         element["mediaId"] = media_id
-                        
+
                     ext = mime_type.split("/")[-1] if "/" in mime_type else "mp3"
                     filename = f"audio_{media_id}.{ext}"
-                    
-                    _MEDIA_STORE[media_id] = {
-                        "filename": filename,
-                        "bytes": audio_bytes,
-                        "mime": mime_type,
-                    }
-                    
+
+                    preview_url = await put_media(media_id, filename, audio_bytes, mime_type)
                     if "audioUrl" in element:
-                        element["audioUrl"] = f"/api/media/{media_id}"
+                        element["audioUrl"] = preview_url
                     if "src" in element:
-                        element["src"] = f"/api/media/{media_id}"
+                        element["src"] = preview_url
                 except Exception as e:
-                    print(f"Failed to wire PPTX item audio to media store: {e}")
+                    logger.warning("Failed to wire PPTX item audio to media store: %s", e)
                     
     return {"status": "success", "blocks": slides}
 
@@ -863,8 +866,11 @@ async def upload_pdf(file: UploadFile = File(...)):
 async def upload_scorm(file: UploadFile = File(...)):
     """Import a SCORM 1.2 or 2004 ZIP package into CourseForge authoring blocks."""
     contents = await file.read()
+    # Use a per-request local dict; _extract_media_file will also write
+    # through to the shared storage backend for cross-pod access.
+    request_media_store: Dict[str, Any] = {}
     try:
-        result = parse_scorm_package(contents, _MEDIA_STORE)
+        result = parse_scorm_package(contents, request_media_store)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -878,28 +884,26 @@ async def upload_scorm(file: UploadFile = File(...)):
 @router.post("/upload/audio")
 async def upload_audio(file: UploadFile = File(...)):
     """
-    Store audio bytes in the in-memory media store.
+    Store audio bytes in the media backend (local or S3).
     Returns a mediaId the frontend embeds in the audio block.
     """
     contents = await file.read()
     media_id = uuid.uuid4().hex
-    _MEDIA_STORE[media_id] = {
-        "filename": file.filename or f"audio_{media_id}",
-        "bytes": contents,
-        "mime": file.content_type or "audio/mpeg",
-    }
+    filename = file.filename or f"audio_{media_id}.mp3"
+    mime = file.content_type or "audio/mpeg"
+    preview_url = await put_media(media_id, filename, contents, mime)
     return {
         "status": "success",
         "mediaId": media_id,
-        "filename": file.filename,
-        "previewUrl": f"/api/media/{media_id}",
+        "filename": filename,
+        "previewUrl": preview_url,
     }
 
 
 @router.get("/media/{media_id}")
 async def serve_media(media_id: str):
-    """Serve a stored media file for the authoring preview player."""
-    entry = _MEDIA_STORE.get(media_id)
+    """Proxy-serve a stored media file for the authoring preview player."""
+    entry = await get_media(media_id)
     if not entry:
         raise HTTPException(status_code=404, detail="Media not found")
     return StreamingResponse(
@@ -1695,13 +1699,12 @@ async def generate_course(req: GenerateCourseRequest):
                     "with rich, professional educational content as outlined."
                 )
 
-                # Save the expansion prompt to scratch for debugging
-                try:
-                    os.makedirs("scratch", exist_ok=True)
-                    with open("scratch/last_gemini_prompt.txt", "w", encoding="utf-8") as f:
-                        f.write(f"SYSTEM:\n{expansion_system_instruction}\n\nUSER:\n{user_expansion_prompt}")
-                except Exception:
-                    pass
+                # Log the expansion prompt for debugging
+                logger.debug(
+                    "AI Generator expansion prompt:\nSYSTEM:\n%s\n\nUSER:\n%s",
+                    expansion_system_instruction,
+                    user_expansion_prompt,
+                )
                 
                 response = model_instance.generate_content(
                     user_expansion_prompt,
@@ -2093,7 +2096,12 @@ def _extract_media_from_course(course_def: Dict[str, Any], media_files: Dict[str
         if bg_audio and isinstance(bg_audio, dict):
             media_id = bg_audio.get("mediaId")
             if media_id:
-                entry = _MEDIA_STORE.get(media_id)
+                import asyncio
+                entry = None
+                try:
+                    entry = asyncio.get_event_loop().run_until_complete(get_media(media_id))
+                except Exception:
+                    pass
                 if entry:
                     ext = entry["filename"].rsplit(".", 1)[-1]
                     fname = f"media/{media_id}.{ext}"
@@ -2114,7 +2122,13 @@ def _extract_media_from_course(course_def: Dict[str, Any], media_files: Dict[str
                 # ── Audio blocks: resolve mediaId → physical file in media/
                 if ctype == "audio":
                     media_id = comp.get("mediaId", "")
-                    entry = _MEDIA_STORE.get(media_id)
+                    entry = None
+                    if media_id:
+                        import asyncio
+                        try:
+                            entry = asyncio.get_event_loop().run_until_complete(get_media(media_id))
+                        except Exception:
+                            pass
                     if entry:
                         ext = entry["filename"].rsplit(".", 1)[-1]
                         fname = f"media/{media_id}.{ext}"
@@ -2174,6 +2188,24 @@ def _extract_media_from_course(course_def: Dict[str, Any], media_files: Dict[str
                                     comp[asset_key] = fname
                                 except Exception:
                                     pass
+                    char_sprites = comp.get("characterSprites")
+                    if isinstance(char_sprites, dict):
+                        for anim_key in ("idle", "run", "jump"):
+                            anim = char_sprites.get(anim_key)
+                            if isinstance(anim, dict):
+                                sheet_val = anim.get("sheet")
+                                if sheet_val and isinstance(sheet_val, str) and sheet_val.startswith("data:"):
+                                    media_counter += 1
+                                    match = re.match(r"data:([\w/+.-]+);base64,(.*)", sheet_val, re.DOTALL)
+                                    if match:
+                                        mime, b64_data = match.group(1), match.group(2)
+                                        ext = _mime_to_ext(mime)
+                                        fname = f"media/game_sprite_{anim_key}_{media_counter}.{ext}"
+                                        try:
+                                            media_files[fname] = base64.b64decode(b64_data)
+                                            anim["sheet"] = fname
+                                        except Exception:
+                                            pass
                     continue
 
                 # ── Columns: walk sub-blocks and extract nested images

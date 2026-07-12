@@ -1,0 +1,33 @@
+# Update spec.rules[0].host with your actual domain.
+# Requires an nginx-ingress or traefik controller in the cluster.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: courseforge-ingress
+  namespace: courseforge
+  labels:
+    app.kubernetes.io/name: courseforge
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"    # Allow large SCORM/PPTX uploads
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"  # AI generation can take a while
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    # Uncomment for cert-manager TLS:
+    # cert-manager.io/cluster-issuer: "letsencrypt-prod"
+spec:
+  ingressClassName: nginx   # or "traefik"
+  # Uncomment and update for TLS:
+  # tls:
+  #   - hosts:
+  #       - your-domain.com
+  #     secretName: courseforge-tls
+  rules:
+    - host: your-domain.com    # <── update this
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: courseforge-service
+                port:
+                  number: 80

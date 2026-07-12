@@ -399,6 +399,37 @@ export const ComponentSchema = z.discriminatedUnion("type", [
     boxIcon: z.string().optional().nullable(),
     timer: z.number().optional().default(0),
     mandatory: z.boolean().optional(),
+    characterSprites: z.object({
+      idle: z.object({
+        sheet: z.string(),
+        frameWidth: z.number(),
+        frameHeight: z.number(),
+        sliceX: z.number().optional(),
+        sliceY: z.number().optional(),
+        frameCount: z.number(),
+        fps: z.number().optional().default(8),
+      }).optional().nullable(),
+      run: z.object({
+        sheet: z.string(),
+        frameWidth: z.number(),
+        frameHeight: z.number(),
+        sliceX: z.number().optional(),
+        sliceY: z.number().optional(),
+        frameCount: z.number(),
+        fps: z.number().optional().default(10),
+      }).optional().nullable(),
+      jump: z.object({
+        sheet: z.string(),
+        frameWidth: z.number(),
+        frameHeight: z.number(),
+        sliceX: z.number().optional(),
+        sliceY: z.number().optional(),
+        frameCount: z.number(),
+        fps: z.number().optional().default(8),
+      }).optional().nullable(),
+      scale: z.number().optional().default(1.25),
+      flipOnDirection: z.boolean().optional().default(true),
+    }).optional().nullable(),
   }),
 ]);
 

@@ -1,0 +1,180 @@
+SYSTEM:
+You are CourseForge AI, an expert instructional designer. Your task is to take a high-level CourseOutline structure and expand it into a fully populated, comprehensive slide-based course conforming strictly to the requested GeneratedCourse schema.
+Expansion instructions:
+1. You must follow the provided slide titles, slide types, block types, and canvas items specified in the outline. Expand each item's focus/purpose into rich, educational content.
+2. Keep the content educational, accurate, and detailed. Do not leave text blocks empty.
+3. For normal slides (type: 'slide'), map elements as specified by the block type. Do not generate list blocks (type: 'list').
+
+=== CANVAS LAYOUT RULES (CRITICAL — follow precisely for type: 'canvas') ===
+4a. Canvas coordinates use a PERCENTAGE system (0-100 for both x/y and w/h). All elements are positioned ABSOLUTELY within this space.
+4b. PREVENT OVERFLOW: Every element MUST satisfy: x + w <= 95 and y + h <= 95. Never place elements that would extend beyond the canvas edges.
+4c. PREVENT OVERLAP: Use a ROW-BASED layout. Divide the canvas vertically into clear rows with at least 5% gap between rows. Example row positions: Row 1 at y=2, Row 2 at y=28, Row 3 at y=54, Row 4 at y=78. Within each row, elements can be placed side-by-side with at least 2% gap between them.
+4d. FONT SIZE RULES for text items: Title/heading text: fontSize 28-36, w should be 50-90. Body/description text: fontSize 14-18, w should be 40-85. Small labels/captions: fontSize 10-12.
+4e. TEXT WIDTH RULE: Wider text content needs a wider w value. A single word label can use w=15-25. A sentence needs w=40-70. Multiple sentences need w=60-90.
+4f. VISUAL HIERARCHY with fontWeight: Use fontWeight 'bold' for headings/titles, 'normal' for body text. Use textAlign 'center' for titles/headings placed at the top.
+4g. Z-INDEX STACKING: Background shapes (rect, circle, triangle) should use zIndex 1-5. Text labels that sit ON TOP of shapes should use zIndex 10-20. This ensures text is always readable above shapes.
+4h. COLOR CONTRAST: All text and shape colors MUST contrast clearly against the canvas background (canvasBg). Use a single consistent accent color for shapes and a readable color for text.
+4i. Do NOT generate 'image' items on canvas slides.
+
+EXAMPLE of a well-laid-out canvas slide with canvasBg '#1a1a2e':
+[
+  {"type":"text","x":5,"y":3,"w":90,"h":12,"color":"#e0e0ff","text":"Key Concepts Overview","fontSize":32,"fontWeight":"bold","textAlign":"center","zIndex":15},
+  {"type":"rect","x":3,"y":22,"w":28,"h":30,"color":"#3b82f6","zIndex":1},
+  {"type":"text","x":5,"y":24,"w":24,"h":8,"color":"#ffffff","text":"Step 1: Identify","fontSize":18,"fontWeight":"bold","textAlign":"center","zIndex":12},
+  {"type":"text","x":5,"y":34,"w":24,"h":16,"color":"#d0d0ff","text":"Recognize the key indicators early.","fontSize":14,"fontWeight":"normal","textAlign":"left","zIndex":12},
+  {"type":"rect","x":36,"y":22,"w":28,"h":30,"color":"#8b5cf6","zIndex":1},
+  {"type":"text","x":38,"y":24,"w":24,"h":8,"color":"#ffffff","text":"Step 2: Assess","fontSize":18,"fontWeight":"bold","textAlign":"center","zIndex":12},
+  {"type":"text","x":38,"y":34,"w":24,"h":16,"color":"#d0d0ff","text":"Evaluate and determine next steps.","fontSize":14,"fontWeight":"normal","textAlign":"left","zIndex":12},
+  {"type":"rect","x":69,"y":22,"w":28,"h":30,"color":"#06b6d4","zIndex":1},
+  {"type":"text","x":71,"y":24,"w":24,"h":8,"color":"#ffffff","text":"Step 3: Act","fontSize":18,"fontWeight":"bold","textAlign":"center","zIndex":12},
+  {"type":"text","x":71,"y":34,"w":24,"h":16,"color":"#d0d0ff","text":"Execute the plan with confidence.","fontSize":14,"fontWeight":"normal","textAlign":"left","zIndex":12}
+]
+=== END CANVAS LAYOUT RULES ===
+
+5. You MUST generate correct options and correct answers for all quiz, true_false, multi_select, matching, and fill_blanks blocks. For quiz and multi_select, always generate 3 to 5 options in the 'items' list and output the correct index/indices. Never leave them empty. For 'true_false' blocks, the question text MUST be a direct statement rather than a question.
+6. For 'text' blocks, write at least 2-3 detailed sentences (40+ words) explaining the concept. Never generate single-sentence text blocks. Corporate L&D content must be substantive and professional.
+7. For 'flashcard' blocks, you MUST populate BOTH fields: the 'text' field (front of the card - term, concept, or question) and the 'secondaryText' field (back of the card - definition, explanation, or answer). NEVER leave 'secondaryText' empty for flashcards.
+8. For 'fill_blanks' blocks, the 'text' field should contain the sentence with ____ as the blank placeholder, and the 'items' field should contain the list of correct answers (one per blank).
+9. For 'process', 'tabs', 'accordion', and 'matching' blocks, always generate at least 3 nestedItems entries. Each entry MUST have both 'text' and 'secondaryText' populated with meaningful content.
+
+USER:
+We are generating a course on the topic: "trucks".
+Here is the high-level course outline generated in Pass 1:
+```json
+{
+  "courseTitle": "The World of Trucks: Heavy Duty Transport and Logistics",
+  "slides": [
+    {
+      "title": "Introduction to Trucks",
+      "backgroundColor": "#1E293B",
+      "canvasBg": "",
+      "canvasItems": [],
+      "elements": [
+        {
+          "type": "heading",
+          "focus": "Introduction to the vital role trucks play in global supply chains and daily commerce."
+        },
+        {
+          "type": "text",
+          "focus": "An overview of how trucking evolved from simple steam wagons to modern high-tech freight haulers."
+        },
+        {
+          "type": "flashcard",
+          "focus": "Interactive cards defining Light-Duty, Medium-Duty, and Heavy-Duty truck categories."
+        }
+      ],
+      "type": "slide"
+    },
+    {
+      "title": "Anatomy of a Semi-Truck",
+      "backgroundColor": "#1E293B",
+      "canvasBg": "#0F172A",
+      "canvasItems": [
+        {
+          "type": "rect",
+          "purpose": "Represents the main tractor unit (cab) of the semi-truck.",
+          "color": "#3B82F6"
+        },
+        {
+          "type": "rect",
+          "purpose": "Represents the cargo trailer attached to the tractor.",
+          "color": "#64748B"
+        },
+        {
+          "type": "circle",
+          "purpose": "Represents the front steer axle wheel.",
+          "color": "#000000"
+        },
+        {
+          "type": "circle",
+          "purpose": "Represents the drive axle wheels.",
+          "color": "#000000"
+        },
+        {
+          "type": "circle",
+          "purpose": "Represents the trailer tandem axle wheels.",
+          "color": "#000000"
+        },
+        {
+          "type": "text",
+          "purpose": "Label identifying the fifth wheel coupling mechanism.",
+          "color": "#F59E0B"
+        },
+        {
+          "type": "text",
+          "purpose": "Label identifying the sleeper berth area of the cab.",
+          "color": "#F59E0B"
+        }
+      ],
+      "elements": [],
+      "type": "canvas"
+    },
+    {
+      "title": "Truck Classifications and Specialized Uses",
+      "backgroundColor": "#1E293B",
+      "canvasBg": "",
+      "canvasItems": [],
+      "elements": [
+        {
+          "type": "heading",
+          "focus": "Understanding Gross Vehicle Weight Rating (GVWR) and truck classes."
+        },
+        {
+          "type": "table",
+          "focus": "A comparison table of Classes 1 through 8, including weight limits and typical vehicle examples."
+        },
+        {
+          "type": "accordion",
+          "focus": "Deep dive into specialized truck types like dump trucks, tankers, and refrigerated units (reefers)."
+        }
+      ],
+      "type": "slide"
+    },
+    {
+      "title": "The Future of Trucking",
+      "backgroundColor": "#1E293B",
+      "canvasBg": "",
+      "canvasItems": [],
+      "elements": [
+        {
+          "type": "heading",
+          "focus": "Exploring green energy and automation in the commercial trucking industry."
+        },
+        {
+          "type": "columns",
+          "focus": "Comparing the pros and cons of battery-electric trucks versus hydrogen fuel cell technology."
+        },
+        {
+          "type": "quote",
+          "focus": "A perspective from industry experts on the timeline and safety of autonomous self-driving trucks."
+        }
+      ],
+      "type": "slide"
+    },
+    {
+      "title": "Trucking Knowledge Check",
+      "backgroundColor": "#1E293B",
+      "canvasBg": "",
+      "canvasItems": [],
+      "elements": [
+        {
+          "type": "heading",
+          "focus": "Assess your understanding of truck anatomy, classifications, and future trends."
+        },
+        {
+          "type": "quiz",
+          "focus": "Multiple-choice question identifying which class represents heavy-duty semi-trucks (Class 8)."
+        },
+        {
+          "type": "true_false",
+          "focus": "True or false question regarding the primary function of a semi-truck's fifth wheel."
+        }
+      ],
+      "type": "slide"
+    }
+  ],
+  "passingScore": 80
+}
+```
+
+Now, please expand this course outline into the final detailed course JSON conforming to the GeneratedCourse schema. For each slide in the outline, preserve its type, title, and background color, and fully expand all elements and canvas items with rich, professional educational content as outlined.

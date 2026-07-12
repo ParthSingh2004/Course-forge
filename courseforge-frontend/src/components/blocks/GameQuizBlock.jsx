@@ -91,7 +91,7 @@ export default function GameQuizBlock({ block, onUpdate }) {
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1.25rem' }}>
                     {/* Player Avatar Column */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Player Avatar Sprite</span>
+                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b' }}>Player Animations</span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                             <div style={{
                                 width: '70px',
@@ -101,64 +101,19 @@ export default function GameQuizBlock({ block, onUpdate }) {
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
-                                background: '#f8fafc',
+                                background: '#1e293b',
                                 overflow: 'hidden',
                                 flexShrink: 0
                             }}>
-                                <img
-                                    src={block.avatar || DEFAULT_AVATAR_SVG}
-                                    alt="Avatar Preview"
-                                    style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                                />
+                                <span style={{ fontSize: '1.5rem' }}>🎭</span>
                             </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                                <label style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '6px',
-                                    background: '#ffffff',
-                                    border: '1px solid #cbd5e1',
-                                    borderRadius: '6px',
-                                    padding: '6px 10px',
-                                    cursor: 'pointer',
-                                    color: '#475569',
-                                    fontSize: '0.72rem',
-                                    fontWeight: 500,
-                                    transition: 'all 0.15s'
-                                }}
-                                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = '#f1f5f9'; e.currentTarget.style.borderColor = '#94a3b8'; }}
-                                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = '#ffffff'; e.currentTarget.style.borderColor = '#cbd5e1'; }}
-                                >
-                                    <Upload size={12} />
-                                    Upload Avatar
-                                    <input
-                                        type="file"
-                                        accept="image/*"
-                                        style={{ display: 'none' }}
-                                        onChange={(e) => handleImageUpload(e, 'avatar')}
-                                    />
-                                </label>
-                                {block.avatar && (
-                                    <button
-                                        type="button"
-                                        onClick={() => onUpdate(block.id, { avatar: null })}
-                                        style={{
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: '4px',
-                                            background: 'transparent',
-                                            border: 'none',
-                                            color: '#ef4444',
-                                            cursor: 'pointer',
-                                            fontSize: '0.7rem',
-                                            fontWeight: 500,
-                                            padding: 0,
-                                            textAlign: 'left'
-                                        }}
-                                    >
-                                        <X size={12} /> Remove
-                                    </button>
-                                )}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                                <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 500 }}>
+                                    Humanoid animations
+                                </span>
+                                <span style={{ fontSize: '0.7rem', color: '#4f46e5', fontWeight: 600 }}>
+                                    Edit via Character tab
+                                </span>
                             </div>
                         </div>
                     </div>

@@ -506,6 +506,7 @@ def _block_to_component_raw(block: Dict[str, Any], idx: int) -> Dict[str, Any]:
             "avatar": block.get("avatar") or None,
             "gameBackground": block.get("gameBackground") or None,
             "boxIcon": block.get("boxIcon") or None,
+            "characterSprites": block.get("characterSprites") or None,
             "timer": int(block.get("timer") or 0),
         }
         if block.get("mandatory"):

@@ -1,0 +1,49 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Migrate Job — runs Alembic migrations + seed before pods roll out.
+#
+# Apply this Job before updating the Deployment:
+#   kubectl apply -f k8s/migrate-job.yaml -n courseforge
+#   kubectl wait --for=condition=complete job/courseforge-migrate -n courseforge --timeout=120s
+#   kubectl apply -f k8s/deployment.yaml -n courseforge
+#
+# In CI/CD, the above three steps are typically chained automatically.
+# ─────────────────────────────────────────────────────────────────────────────
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: courseforge-migrate
+  namespace: courseforge
+  labels:
+    app.kubernetes.io/name: courseforge
+    app.kubernetes.io/component: migrate
+spec:
+  # Delete the completed job after 1 hour
+  ttlSecondsAfterFinished: 3600
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: courseforge
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: your-registry/courseforge-backend:latest  # update this
+          imagePullPolicy: Always
+          command: ["python", "scripts/migrate_and_seed.py"]
+
+          # Inject all config + secrets
+          envFrom:
+            - configMapRef:
+                name: courseforge-config
+            - secretRef:
+                name: courseforge-secrets
+
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"

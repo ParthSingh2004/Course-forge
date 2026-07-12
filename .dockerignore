@@ -1,0 +1,53 @@
+# Files and directories to exclude from the Docker build context.
+# Keeping this list tight makes builds faster and images smaller.
+
+# Python
+venv/
+env/
+.venv/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# Local database (never bake DB files into images)
+*.db
+*.sqlite
+*.sqlite3
+
+# Node
+courseforge-frontend/node_modules/
+courseforge-frontend/.npm/
+
+# Frontend build artifacts (rebuilt inside Docker)
+courseforge-frontend/dist/
+courseforge-frontend/build/
+
+# Local media (always empty in a fresh build)
+media/
+scratch/
+
+# Secrets (must never be baked into images)
+.env
+.env.*
+.env.local
+.env.production
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test artifacts
+.pytest_cache/
+htmlcov/
+.coverage

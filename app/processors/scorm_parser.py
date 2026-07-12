@@ -14,9 +14,11 @@ import re
 import uuid
 import zipfile
 import base64
+import asyncio
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 from lxml import etree
+from app.media.storage import get_storage
 
 
 # ---------------------------------------------------------------------------
@@ -724,8 +726,11 @@ def _extract_media_file(
     media_store: Dict[str, Dict[str, Any]],
 ) -> Optional[str]:
     """
-    Extract a file from the ZIP into the in-memory media store.
-    Returns the new mediaId, or None if file not found.
+    Extract a file from the ZIP into the shared media storage backend.
+
+    Also populates the local ``media_store`` dict for in-process use
+    (e.g., during the same request's export).  Returns the new mediaId,
+    or None if the file is not found in the ZIP.
     """
     namelist = zf.namelist()
     # Try exact path, then with/without leading slash
@@ -736,11 +741,25 @@ def _extract_media_file(
                 data = zf.read(candidate)
                 media_id = uuid.uuid4().hex
                 filename = os.path.basename(candidate)
-                media_store[media_id] = {
-                    "filename": filename,
-                    "bytes": data,
-                    "mime": _mime_from_ext(filename),
-                }
+                mime = _mime_from_ext(filename)
+                entry = {"filename": filename, "bytes": data, "mime": mime}
+                # Write to in-process dict for same-request use
+                media_store[media_id] = entry
+                # Also persist to shared backend (local disk or S3)
+                try:
+                    storage = get_storage()
+                    loop = asyncio.get_event_loop()
+                    if loop.is_running():
+                        # We're inside an async context; schedule the write
+                        asyncio.ensure_future(
+                            storage.put(media_id, filename, data, mime)
+                        )
+                    else:
+                        loop.run_until_complete(
+                            storage.put(media_id, filename, data, mime)
+                        )
+                except Exception:
+                    pass  # in-process dict is still populated
                 return media_id
             except Exception:
                 pass
@@ -1083,8 +1102,10 @@ def parse_scorm_package(
 
     Args:
         zip_bytes: Raw bytes of the uploaded ZIP file.
-        media_store: Reference to the in-memory ``_MEDIA_STORE`` dict in
-                     routes.py — extracted media will be added here.
+        media_store: Local dict that receives extracted media entries for
+                     same-request use.  Media is also written through to
+                     the configured shared storage backend (local or S3)
+                     so other pods can access it after this request.
 
     Returns:
         Dict with keys:
